@@ -17,13 +17,15 @@ import { classById, skillById } from '../data/classes';
 import type { HumanAnimator } from './assets';
 import { bake, buildNpcs, buildTown, label, type NpcRig, type Roof } from './town';
 import { buildCity, cityGround, driveCars, type Car } from './city';
+import { flickerFlames, Gore, graveFloor, graveTorches, GroundFog, LOW_END } from './grave';
+import { MONSTERS } from '../data/monsters';
 
 // 지역별 분위기: 안개색, 안개 시작·끝 거리, 하늘빛 세기
 const AMBIENCE: Record<string, { fog: number; near: number; far: number; hemi: number; sun: number }> = {
   town: { fog: 0x4a4250, near: 30, far: 75, hemi: 1.25, sun: 2.0 },
   forest: { fog: 0x2c3830, near: 24, far: 58, hemi: 1.05, sun: 1.7 },
-  grave: { fog: 0x221d26, near: 18, far: 48, hemi: 0.9, sun: 1.5 },
-  crypt: { fog: 0x1a1220, near: 14, far: 42, hemi: 0.8, sun: 1.2 },
+  grave: { fog: 0x1c1712, near: 16, far: 46, hemi: 0.55, sun: 0.85 },
+  crypt: { fog: 0x140e0c, near: 13, far: 40, hemi: 0.42, sun: 0.6 },
   camp: { fog: 0x3a3a30, near: 26, far: 62, hemi: 1.1, sun: 1.8 },
   banditCamp: { fog: 0x302a26, near: 22, far: 54, hemi: 1.0, sun: 1.6 },
   hold: { fog: 0x8a94a8, near: 30, far: 80, hemi: 1.35, sun: 1.9 },
@@ -54,8 +56,8 @@ const GRADE = {
     }`,
 };
 const GRADE_TINT: Record<string, THREE.Vector3> = {
-  town: new THREE.Vector3(1.05, 1.0, 0.94), forest: new THREE.Vector3(0.98, 1.03, 0.96), grave: new THREE.Vector3(0.96, 0.94, 1.04),
-  crypt: new THREE.Vector3(0.98, 0.92, 1.06), camp: new THREE.Vector3(1.04, 1.0, 0.94), banditCamp: new THREE.Vector3(1.06, 0.98, 0.92),
+  town: new THREE.Vector3(1.05, 1.0, 0.94), forest: new THREE.Vector3(0.98, 1.03, 0.96), grave: new THREE.Vector3(1.06, 0.97, 0.86),
+  crypt: new THREE.Vector3(1.1, 0.94, 0.82), camp: new THREE.Vector3(1.04, 1.0, 0.94), banditCamp: new THREE.Vector3(1.06, 0.98, 0.92),
   hold: new THREE.Vector3(1.0, 1.0, 1.04), pass: new THREE.Vector3(0.96, 1.0, 1.08), frostwood: new THREE.Vector3(0.95, 1.0, 1.08),
   lake: new THREE.Vector3(0.94, 1.0, 1.08), ruins: new THREE.Vector3(0.97, 0.96, 1.06), lumen: new THREE.Vector3(0.98, 1.0, 1.06),
 };
@@ -83,6 +85,7 @@ export class Scene3D {
   private monsters = new Map<number, Rig>();
   private corpses: Rig[] = [];
   private killed = new Set<number>();
+  private deathFrom = new Map<number, { x: number; z: number; shatter: boolean }>();
   private projectiles = new Map<number, THREE.Object3D>();
   private drops = new Map<number, THREE.Object3D>();
   private vfx: Vfx;
@@ -98,6 +101,10 @@ export class Scene3D {
   private heroMo = { pitch: 0, roll: 0, speed: 0, acc: 0, combo: 0, comboT: 0 };
   private passRubble: THREE.Object3D[] = [];
   private fires: { pos: THREE.Vector3; flame: THREE.Sprite }[] = [];
+  private graveFlames: THREE.Sprite[] = [];
+  private groundFog!: GroundFog;
+  private gore!: Gore;
+  private heroAt = new THREE.Vector3();
   private qMarks = new Map<string, THREE.Object3D>();
   private shake = 0;
   private flicker: THREE.PointLight[] = [];
@@ -150,6 +157,8 @@ export class Scene3D {
     this.ash = this.buildAsh();
     this.flies = this.buildFlies();
     this.vfx = new Vfx(this.scene);
+    this.groundFog = new GroundFog(this.scene);
+    this.gore = new Gore(this.scene);
     this.buildAuras();
     addEventListener('resize', () => this.resize());
     this.resize();
@@ -403,9 +412,13 @@ export class Scene3D {
     // 마을 등불 · 무덤 입구 횃불: 조명 2개를 가장 가까운 등불 자리로 옮겨 쓴다 (조명 수가 많으면 모바일이 느려짐)
     this.lampSpots = [...town.lights.map(([x, z]) => new THREE.Vector3(x, 2.6, z)), ...BOSSES.flatMap((b) => [new THREE.Vector3(b.home.x - 4, 4.5, b.home.z + 6), new THREE.Vector3(b.home.x + 4, 4.5, b.home.z + 6)]),
       ...CAMPFIRES.map((f) => new THREE.Vector3(f.x, 1.4, f.z))];
-    for (let i = 0; i < 2; i++) {
-      const l = new THREE.PointLight(0xffa040, 0, 12, 1.8);
-      l.userData.base = 5;
+    // 묘지: 석판 바닥 + 돌기둥 화로 (불빛은 같은 조명 묶음을 빌려 쓴다. PC는 4개, 휴대폰은 2개)
+    this.scene.add(graveFloor());
+    const gt = graveTorches(this.scene);
+    this.scene.add(gt.bowls); this.graveFlames = gt.flames; this.lampSpots.push(...gt.lights);
+    for (let i = 0; i < (LOW_END ? 2 : 4); i++) {
+      const l = new THREE.PointLight(0xff8a3a, 0, 14, 1.6);
+      l.userData.base = 6;
       this.scene.add(l); this.flicker.push(l);
     }
   }
@@ -594,6 +607,11 @@ export class Scene3D {
     this.vfx.update(dt, buf.y / (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2)), this.camera.quaternion);
     this.cullRigs();
     this.updateFlies(g, t);
+    flickerFlames(this.graveFlames, t, pv);
+    const zg = zoneAt(p.pos).id;
+    this.groundFog.update(t, this.camTarget, zg === 'crypt' ? 1 : zg === 'grave' ? 0.85 : 0, dt);
+    this.heroAt.copy(pv);
+    this.gore.update(dt, (q, col, size) => this.vfx.smoke.emit(q.clone(), { color: col, size, life: 0.25, alpha: 0.8 }));
     this.fadeOccluders(g, dt);
     this.adapt();
     this.bloom.enabled = this.useBloom;
@@ -705,6 +723,8 @@ export class Scene3D {
         else { r.anim.loop('Survey', 0); r.lunge = 0; }
         if (r.bar) r.bar.visible = false;
         for (const mat of r.mats) mat.emissive.setRGB(0, 0, 0);
+        const df = this.deathFrom.get(id); this.deathFrom.delete(id);
+        if (df) { const l = Math.hypot(df.x, df.z) || 1; r.root.userData.kb = new THREE.Vector3(df.x / l, 0, df.z / l).multiplyScalar(df.shatter ? 7 : 4.5); }
         this.corpses.push(r);
       } else this.dropRig(r.root);
     }
@@ -811,8 +831,11 @@ export class Scene3D {
         const f = Math.min(1, r.deadT / 0.35);
         r.body.rotation.z = f * f * Math.PI / 2; r.body.position.set(0, 0, 0); r.body.rotation.x = 0;
       }
-      if (r.deadT > 1.8) r.root.position.y -= dt * 0.6;
-      if (r.deadT > 3) { this.dropRig(r.root); return false; }
+      // 맞은 방향으로 밀려나며 쓰러진다
+      const kb = r.root.userData.kb as THREE.Vector3 | undefined;
+      if (kb) { r.root.position.addScaledVector(kb, dt); kb.multiplyScalar(Math.pow(0.004, dt)); }
+      if (r.deadT > 5.5) r.root.position.y -= dt * 0.5;
+      if (r.deadT > 7.5) { this.dropRig(r.root); return false; }
       return true;
     });
   }
@@ -936,10 +959,15 @@ export class Scene3D {
     }
     if (e.type === 'death') {
       this.killed.add(e.id);
-      this.vfx.sparks(e.pos, e.boss ? 0xff5a2a : 0xd8d0c0, e.boss ? 80 : 14, e.boss ? 7 : 3, 1, 2, 0.3, 0.7);
-      this.vfx.puff(e.pos, 0x7a7068, e.boss ? 20 : 3, 0.8, 1.1, 0.9);
+      const undead = e.kind ? MONSTERS[e.kind].family === 'undead' : false;
+      const shatter = e.boss || Math.random() < 0.18;
+      this.gore.death(e.pos, this.heroAt, undead, e.boss ? 2.2 : 1, shatter);
+      this.deathFrom.set(e.id, { x: e.pos.x - this.heroAt.x, z: e.pos.z - this.heroAt.z, shatter });
+      this.vfx.sparks(e.pos, e.boss ? 0xff5a2a : undead ? 0xd8d0c0 : 0x8a0a06, e.boss ? 80 : 14, e.boss ? 7 : 3, 1, 2, 0.3, 0.7);
+      this.vfx.puff(e.pos, undead ? 0x7a7068 : 0x4a0806, e.boss ? 20 : shatter ? 8 : 3, 0.8, 1.1, 0.9);
       if (e.boss) this.shake = 1.2;
     }
+    if (e.type === 'damage' && !e.toPlayer && e.amount > 0) this.gore.hit(e.pos, this.heroAt, false);
     if (e.type === 'damage' && e.toPlayer) {
       this.shake = Math.max(this.shake, 0.2);
       // 피격: 상체만 움찔 (달리던 다리는 멈추지 않는다). 머리·가슴 중 무작위

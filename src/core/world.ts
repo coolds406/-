@@ -369,6 +369,16 @@ const CLEAR: [Vec, number][] = [
 ];
 const keepClear = (p: Vec) => inRect(p, CAMP, 3) || inRect(p, BANDIT_CAMP, -2) || inRect(p, LAKE, -3) || CLEAR.some(([c, r]) => Math.hypot(c.x - p.x, c.z - p.z) < r);
 
+// 잿빛 묘지·무덤의 횃불 기둥 (돌기둥 위 화로). 렌더러가 불꽃·조명을 붙인다
+export const GRAVE_TORCHES: Vec[] = (() => {
+  const out: Vec[] = [];
+  for (let z = -26, i = 0; z > -76; z -= 8, i++) out.push({ x: MAPS.vale.pathX(z) + (i % 2 ? 4.6 : -4.6), z });
+  for (let i = 0; i < 4; i++) out.push({ x: SPOTS.bell.x + Math.sin(i * 1.57) * 6.5, z: SPOTS.bell.z + Math.cos(i * 1.57) * 6.5 });
+  out.push({ x: -7.5, z: -77 }, { x: 7.5, z: -77 }, { x: -9, z: -88 }, { x: 9, z: -88 });
+  for (const [x, z] of [[-48, -30], [-22, -36], [26, -34], [48, -42], [-52, -56], [-14, -60], [22, -58], [52, -64], [-36, -70], [34, -72]]) out.push({ x, z });
+  return out;
+})();
+
 export function makeProps(seed = 7): Prop[] {
   const rnd = seeded(seed);
   const props: Prop[] = [
@@ -383,6 +393,7 @@ export function makeProps(seed = 7): Prop[] {
     // 잊힌 사당: 무너진 기둥 고리
     ...[0, 1, 2, 3, 4, 5].map((i) => ({ pos: { x: SPOTS.shrine.x + Math.sin(i * 1.047) * 4.5, z: SPOTS.shrine.z + Math.cos(i * 1.047) * 4.5 }, r: 0.5, model: i % 2 ? 'fence_pillar_broken' : 'pillar', rot: i, scale: 1 })),
     { pos: { ...SPOTS.shrine }, r: 0.8, model: 'gravestone', rot: 0, scale: 1.3 },
+    ...GRAVE_TORCHES.map((t) => ({ pos: t, r: 0.55, model: 'pillar', rot: (t.x * 7) % 6, scale: 1, h: 2.1 })),
     // 보물이 묻힌 죽은 나무
     { pos: { x: SPOTS.treasure.x - 1.5, z: SPOTS.treasure.z - 1 }, r: 0.6, model: 'tree_dead_large', rot: 2, scale: 1.2 },
   ];
