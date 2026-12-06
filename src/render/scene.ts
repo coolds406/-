@@ -274,9 +274,9 @@ export class Scene3D {
       pos.setY(i, (Math.sin(x * 0.7 + z * 0.3) * Math.cos(z * 0.55 - x * 0.2) + 1) * 0.07);
     }
     geo.computeVertexNormals();
-    const detail = groundDetail(snow);
+    const detail = groundDetail(ember ? 'ember' : snow ? 'snow' : 'vale');
     detail.repeat.set(w / 5, d / 5);
-    const ground = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, map: detail, roughness: snow ? 0.8 : 1 }));
+    const ground = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, map: detail, bumpMap: detail, bumpScale: snow ? 0.6 : 1.4, roughness: snow ? 0.8 : 0.96 }));
     ground.receiveShadow = true;
     this.scene.add(ground);
 
@@ -1083,28 +1083,52 @@ function mergeGeos(head: THREE.BufferGeometry, stem: THREE.BufferGeometry) {
 }
 
 // 바닥 세부 질감: 풀잎·흙알갱이·작은 돌 점무늬 (5m마다 반복, 정점색에 곱해진다)
-function groundDetail(snow: boolean) {
-  const S = 256, cv = document.createElement('canvas');
+// 땅 질감: 색(밝기 곱하기)과 요철(범프)을 같은 캔버스에서 만든다.
+// 실사 스캔 텍스처(Quixel 등)를 받을 수 없어서, 자갈·풀잎·갈라짐을 직접 그린다.
+function groundDetail(theme: 'vale' | 'snow' | 'ember') {
+  const S = LOW_END ? 256 : 512, k = S / 256, cv = document.createElement('canvas');
   cv.width = cv.height = S;
-  const x = cv.getContext('2d')!, rnd = seeded(snow ? 91 : 19);
+  const x = cv.getContext('2d')!, rnd = seeded(theme === 'snow' ? 91 : theme === 'ember' ? 47 : 19);
+  const snow = theme === 'snow', ember = theme === 'ember';
   x.fillStyle = 'rgb(224,224,224)'; x.fillRect(0, 0, S, S);
+  const wrap = (px: number, py: number, r: number, f: (ox: number, oy: number) => void) => {
+    for (const ox of [0, -S, S]) for (const oy of [0, -S, S]) if (px + ox > -r && px + ox < S + r && py + oy > -r && py + oy < S + r) f(px + ox, py + oy);
+  };
   // 큰 얼룩
   for (let i = 0; i < 40; i++) {
-    const r = 20 + rnd() * 50, g = x.createRadialGradient(0, 0, 0, 0, 0, r), v = 200 + rnd() * 50;
-    g.addColorStop(0, `rgba(${v},${v},${v},0.35)`); g.addColorStop(1, `rgba(${v},${v},${v},0)`);
-    for (const [ox, oy] of [[0, 0], [S, 0], [0, S], [S, S]]) { x.save(); x.translate(rnd() * S + ox - (ox ? S : 0), rnd() * S + oy - (oy ? S : 0)); x.fillStyle = g; x.fillRect(-r, -r, r * 2, r * 2); x.restore(); }
+    const r = (20 + rnd() * 50) * k, v = 190 + rnd() * 60, px = rnd() * S, py = rnd() * S;
+    wrap(px, py, r, (cx, cy) => { const g = x.createRadialGradient(cx, cy, 0, cx, cy, r); g.addColorStop(0, `rgba(${v},${v},${v},0.35)`); g.addColorStop(1, `rgba(${v},${v},${v},0)`); x.fillStyle = g; x.fillRect(cx - r, cy - r, r * 2, r * 2); });
   }
-  // 풀잎 / 눈 결정 줄무늬
-  for (let i = 0; i < (snow ? 900 : 2600); i++) {
-    const px = rnd() * S, py = rnd() * S, v = snow ? 235 + rnd() * 20 : 150 + rnd() * 105, len = snow ? 1 + rnd() * 2 : 2 + rnd() * 5, a = rnd() * Math.PI;
+  // 갈라진 땅 (황무지)
+  if (ember) for (let i = 0; i < 26; i++) {
+    let px = rnd() * S, py = rnd() * S, a = rnd() * Math.PI * 2;
+    x.strokeStyle = `rgba(40,40,40,${0.5 + rnd() * 0.4})`; x.lineWidth = (1 + rnd() * 1.6) * k;
+    x.beginPath(); x.moveTo(px, py);
+    for (let s = 0; s < 8; s++) { a += (rnd() - 0.5) * 1.2; px += Math.cos(a) * 9 * k; py += Math.sin(a) * 9 * k; x.lineTo(px, py); }
+    x.stroke();
+  }
+  // 자갈: 아래쪽 그림자 + 위쪽 하이라이트로 둥근 돌처럼
+  for (let i = 0; i < (snow ? 60 : ember ? 260 : 140); i++) {
+    const r = (1.2 + rnd() * (ember ? 3.6 : 2.6)) * k, px = rnd() * S, py = rnd() * S, v = 150 + rnd() * 90, rot = rnd() * 3;
+    wrap(px, py, r + 2, (cx, cy) => {
+      x.save(); x.translate(cx, cy); x.rotate(rot);
+      x.fillStyle = 'rgba(30,30,30,0.55)'; x.beginPath(); x.ellipse(r * 0.25, r * 0.35, r * 1.1, r * 0.8, 0, 0, Math.PI * 2); x.fill();
+      x.fillStyle = `rgb(${v},${v},${v})`; x.beginPath(); x.ellipse(0, 0, r, r * 0.72, 0, 0, Math.PI * 2); x.fill();
+      x.fillStyle = 'rgba(255,255,255,0.35)'; x.beginPath(); x.ellipse(-r * 0.3, -r * 0.25, r * 0.45, r * 0.3, 0, 0, Math.PI * 2); x.fill();
+      x.restore();
+    });
+  }
+  // 풀잎 / 눈 결정 / 재 가루
+  for (let i = 0; i < (snow ? 900 : ember ? 1200 : 2600) * k * k; i++) {
+    const px = rnd() * S, py = rnd() * S, v = snow ? 235 + rnd() * 20 : ember ? 110 + rnd() * 120 : 150 + rnd() * 105, len = (snow || ember ? 1 + rnd() * 2 : 2 + rnd() * 5) * k, a = rnd() * Math.PI;
     x.strokeStyle = `rgba(${v},${v},${v},${0.5 + rnd() * 0.5})`; x.lineWidth = snow ? 1 : 1 + rnd();
     x.beginPath(); x.moveTo(px, py); x.lineTo(px + Math.cos(a) * len, py + Math.sin(a) * len); x.stroke();
   }
   // 흙알갱이
-  for (let i = 0; i < 1400; i++) { const v = 120 + rnd() * 120; x.fillStyle = `rgb(${v},${v},${v})`; x.fillRect(rnd() * S, rnd() * S, 1 + rnd() * 2, 1 + rnd() * 2); }
+  for (let i = 0; i < 1400 * k * k; i++) { const v = 120 + rnd() * 120; x.fillStyle = `rgb(${v},${v},${v})`; x.fillRect(rnd() * S, rnd() * S, 1 + rnd() * 2, 1 + rnd() * 2); }
   const t = new THREE.CanvasTexture(cv);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.colorSpace = THREE.NoColorSpace; // 곱하기용 밝기 값 (색 공간 변환 없이)
-  t.anisotropy = 4;
+  t.anisotropy = 8;
   return t;
 }
