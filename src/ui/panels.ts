@@ -1,0 +1,257 @@
+import type { Game } from '../core/game';
+import { BAG_H, BAG_W, SLOT_COUNT } from '../core/game';
+import { iconUrl, MAX_RANK } from '../data/classes';
+import { itemIcon, itemName, itemSize, itemStats, RARITY_COLOR, RARITY_NAME, sellPrice } from '../core/loot';
+import type { Item, SkillDef, Slot } from '../core/types';
+import { WAYPOINTS } from '../core/world';
+
+// 스킬 창 · 가방(칸 격자) · 웨이포인트 창
+const $ = (id: string) => document.getElementById(id)!;
+const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+const KIND: Record<string, string> = {
+  melee: '근접', projectile: '투사체', nova: '주변 범위', blast: '지점 범위', dash: '돌진', leap: '도약', heal: '회복', buff: '강화',
+  drain: '흡수', whirl: '회전', rain: '연속 낙하', chain: '연쇄', volley: '연속 사격', meteor: '낙하',
+};
+const STAT: Record<string, [string, number, string]> = {
+  hpPct: ['최대 체력', 100, '%'], mpPct: ['최대 마나', 100, '%'], atkPct: ['공격력', 100, '%'], defPct: ['방어력', 100, '%'], crit: ['치명타 확률', 100, '%p'],
+  critDmg: ['치명타 피해', 100, '%p'], speedPct: ['이동 속도', 100, '%'], leech: ['생명력 흡수', 100, '%'], dodge: ['회피', 100, '%'], mpRegenPct: ['마나 회복', 100, '%'],
+};
+
+// ───────── 스킬 창 ─────────
+export class SkillWindow {
+  private tab: 'active' | 'passive' = 'active';
+  onClose = () => {};
+  constructor(private game: () => Game | null) {
+    $('btnCloseSkill').addEventListener('click', () => this.close());
+    $('skTabs').addEventListener('click', (e) => {
+      const b = (e.target as HTMLElement).closest('button');
+      if (b?.dataset.tab) { this.tab = b.dataset.tab as 'active' | 'passive'; this.render(); }
+    });
+    $('skList').addEventListener('click', (e) => {
+      const b = (e.target as HTMLElement).closest('button'), g = this.game();
+      if (!b || !g) return;
+      if (b.dataset.up) g.rankUp(b.dataset.up);
+      if (b.dataset.slot) {
+        const i = Number(b.dataset.slot), id = b.dataset.id!;
+        g.setSlot(i, g.player.slots[i] === id ? null : id);
+      }
+      this.render();
+    });
+    $('slotBar').addEventListener('click', (e) => {
+      const b = (e.target as HTMLElement).closest('button'), g = this.game();
+      if (!b || !g || b.dataset.i === undefined) return;
+      g.setSlot(Number(b.dataset.i), null);
+      this.render();
+    });
+  }
+  get open() { return !$('skillWin').hidden; }
+  show() { $('skillWin').hidden = false; this.render(); }
+  close() { $('skillWin').hidden = true; this.onClose(); }
+
+  private row(g: Game, s: SkillDef) {
+    const p = g.player, r = g.rank(s.id), locked = r === 0;
+    const req = s.req ?? 1;
+    let info = '';
+    if (s.type === 'passive') {
+      info = Object.entries(s.passive ?? {}).map(([k, v]) => { const [n, m, u] = STAT[k]; return `${n} +${+(v * m * Math.max(1, r)).toFixed(1)}${u}${r < MAX_RANK ? ` → +${+(v * m * (r + 1)).toFixed(1)}${u}` : ''}`; }).join(' · ');
+    } else {
+      const cur = g.scaled(s);
+      const pow = (x: number) => `${Math.round(x * 100)}%`;
+      let nextPow = '';
+      if (r < MAX_RANK && !locked) { p.ranks[s.id] = r + 1; nextPow = ` → ${pow(g.scaled(s).power)}`; p.ranks[s.id] = r; }
+      info = `${KIND[s.kind]} · 마나 ${s.mp} · 재사용 ${cur.cd.toFixed(1)}초${s.power ? ` · 위력 ${pow(cur.power)}${nextPow}` : ''}`;
+    }
+    const slotBtns = s.type === 'passive' || locked ? '' : `<div class="sl">${Array.from({ length: SLOT_COUNT }, (_, i) =>
+      `<button data-slot="${i}" data-id="${s.id}" class="${p.slots[i] === s.id ? 'on' : ''}" aria-label="${i + 1}번 칸">${i + 1}</button>`).join('')}</div>`;
+    const up = locked ? '' : `<button class="up" data-up="${s.id}" ${p.skillPoints <= 0 || r >= MAX_RANK ? 'disabled' : ''} aria-label="단계 올리기">+</button>`;
+    return `<div class="srow ${locked ? 'locked' : ''}"><img src="${iconUrl(s.id)}" alt="">
+      <div><b>${esc(s.name)}</b><span class="rk">${locked ? `Lv.${req}에 배움` : `${r} / ${MAX_RANK}`}</span>
+      <small>${esc(s.desc)}</small><small class="req">${info}</small></div>
+      <div class="btns">${up}${slotBtns}</div></div>`;
+  }
+
+  render() {
+    const g = this.game();
+    if (!g) return;
+    const p = g.player, c = p.cls;
+    $('spCount').textContent = String(p.skillPoints);
+    $('slotBar').innerHTML = p.slots.map((id, i) => `<button data-i="${i}" title="${id ? '눌러서 비우기' : '빈 칸'}" style="${id ? `background-image:url(${iconUrl(id)})` : ''}">${id ? '' : '+'}<span>${i + 1}</span></button>`).join('');
+    $('skTabs').innerHTML = (['active', 'passive'] as const).map((t) => `<button data-tab="${t}" class="${this.tab === t ? 'on' : ''}">${t === 'active' ? '액티브' : '패시브'}</button>`).join('');
+    const list = this.tab === 'active' ? c.skills : c.passives;
+    $('skList').innerHTML = (this.tab === 'active' ? `<div class="srow"><img src="${iconUrl(c.attack.id)}" alt=""><div><b>${c.attack.name}</b><span class="rk">기본 공격</span><small>${c.attack.desc}</small></div></div>` : '')
+      + list.map((s) => this.row(g, s)).join('');
+  }
+}
+
+// ───────── 가방 ─────────
+const RB: Record<string, string> = { common: '#2a272e', magic: '#1c2a48', rare: '#3a3418', legendary: '#44260e' };
+const SLOT_NAME: Record<Slot, string> = { weapon: '무기', armor: '갑옷', ring: '반지' };
+const DOLL: [Slot, number, number][] = [['weapon', 2, 4], ['armor', 2, 3], ['ring', 1, 1]];
+
+export class Inventory {
+  private sel: { bag?: number; slot?: Slot } = {};
+  private drag: { it: Item; from: number | Slot; ghost: HTMLElement; el: HTMLElement; x0: number; y0: number; moved: boolean; drop?: HTMLElement } | null = null;
+  onClose = () => {};
+
+  constructor(private game: () => Game | null) {
+    $('btnCloseEquip').addEventListener('click', () => this.close());
+    $('btnSort').addEventListener('click', () => { this.game()?.sortBag(); this.sel = {}; this.render(); });
+    $('invInfo').addEventListener('click', (e) => {
+      const b = (e.target as HTMLElement).closest('button'), g = this.game();
+      if (!b || !g) return;
+      if (b.dataset.act === 'equip' && this.sel.bag !== undefined) { if (!g.equipFromBag(this.sel.bag)) this.say('가방에 자리가 없습니다.'); else this.sel = {}; }
+      if (b.dataset.act === 'unequip' && this.sel.slot) { if (!g.unequip(this.sel.slot)) this.say('가방에 자리가 없습니다.'); else this.sel = {}; }
+      if (b.dataset.act === 'drop' && this.sel.bag !== undefined) { g.sell(this.sel.bag); this.sel = {}; }
+      this.render();
+    });
+    for (const el of [$('bagGrid'), $('doll')]) el.addEventListener('pointerdown', (e) => this.down(e));
+    addEventListener('pointermove', (e) => this.move(e));
+    addEventListener('pointerup', (e) => this.up(e));
+    addEventListener('pointercancel', () => this.cancel());
+  }
+
+  get open() { return !$('equip').hidden; }
+  show() { this.sel = {}; $('equip').hidden = false; this.render(); }
+  close() { this.cancel(); $('equip').hidden = true; this.onClose(); }
+  private say(t: string) { $('invInfo').insertAdjacentHTML('beforeend', `<p class="msg bad">${t}</p>`); }
+
+  private cell() { return $('bagGrid').getBoundingClientRect().width / BAG_W; }
+
+  render() {
+    const g = this.game();
+    if (!g) return;
+    const p = g.player;
+    $('invGold').textContent = p.gold.toLocaleString('ko-KR');
+    const img = (it: Item) => `<img src="${iconUrl(itemIcon(it))}" alt="${esc(itemName(it))}">`;
+    $('doll').innerHTML = DOLL.map(([s, w, h]) => {
+      const it = p.equip[s];
+      return `<div class="eq ${this.sel.slot === s ? 'sel' : ''}" data-slot="${s}" style="width:calc(var(--cell)*${w});height:calc(var(--cell)*${h});${it ? `background:${RB[it.rarity]};box-shadow:inset 0 0 0 1px ${RARITY_COLOR[it.rarity]}` : ''}">
+        <em>${SLOT_NAME[s]}</em>${it ? img(it) : ''}</div>`;
+    }).join('');
+    $('bagGrid').innerHTML = p.bag.map((it, i) => {
+      const [w, h] = itemSize(it);
+      return `<div class="bi ${this.sel.bag === i ? 'sel' : ''}" data-i="${i}" style="--x:${it.gx};--y:${it.gy};--w:${w};--h:${h};--rb:${RB[it.rarity]};--rc:${RARITY_COLOR[it.rarity]}88">
+        ${img(it)}${it.plus ? `<span class="pl">+${it.plus}</span>` : ''}</div>`;
+    }).join('');
+    const st: [string, string][] = [['공격력', String(p.atk)], ['방어력', String(p.def)], ['최대 체력', String(p.maxHp)], ['최대 마나', String(p.maxMp)],
+      ['치명타 확률', `${(p.crit * 100).toFixed(1)}%`], ['치명타 피해', `${Math.round(p.critDmg * 100)}%`], ['가방', `${p.bag.length}개`]];
+    $('statList').innerHTML = st.map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join('');
+    this.info(g);
+  }
+
+  private info(g: Game) {
+    const p = g.player;
+    const it = this.sel.bag !== undefined ? p.bag[this.sel.bag] : this.sel.slot ? p.equip[this.sel.slot] : undefined;
+    if (!it) { $('invInfo').innerHTML = '<span class="empty">아이템을 누르면 정보가 보입니다. 끌어서 칸을 옮기거나 장비 칸에 놓아 장착하세요.</span>'; return; }
+    const cur = this.sel.bag !== undefined ? p.equip[it.slot] : undefined;
+    const btns = this.sel.bag !== undefined
+      ? `<button data-act="equip">장착</button><button data-act="drop" class="alt">버리기 (+${sellPrice(it)} 골드)</button>`
+      : `<button data-act="unequip" class="alt">해제</button>`;
+    $('invInfo').innerHTML = `<b style="color:${RARITY_COLOR[it.rarity]}">${esc(itemName(it))}</b>
+      <small>${SLOT_NAME[it.slot]} · ${RARITY_NAME[it.rarity]} · 아이템 레벨 ${it.ilvl}</small><small>${esc(itemStats(it))}</small>
+      ${cur ? `<small>지금 장착: ${esc(itemName(cur))} (${esc(itemStats(cur))})</small>` : ''}<div class="row">${btns}</div>`;
+  }
+
+  // ── 끌어다 놓기 ──
+  private down(e: PointerEvent) {
+    const g = this.game(), t = e.target as HTMLElement;
+    if (!g) return;
+    const bi = t.closest<HTMLElement>('.bi'), eq = t.closest<HTMLElement>('.eq');
+    let it: Item | undefined, from: number | Slot | undefined, el: HTMLElement | null = null;
+    if (bi) { from = Number(bi.dataset.i); it = g.player.bag[from]; el = bi; }
+    else if (eq) { from = eq.dataset.slot as Slot; it = g.player.equip[from]; el = eq; }
+    if (!it || from === undefined || !el) return;
+    e.preventDefault();
+    const [w, h] = itemSize(it), c = this.cell();
+    const ghost = document.createElement('div');
+    ghost.className = 'ghost';
+    ghost.style.width = `${w * c}px`; ghost.style.height = `${h * c}px`;
+    ghost.innerHTML = `<img src="${iconUrl(itemIcon(it))}" alt="">`;
+    this.drag = { it, from, ghost, el, x0: e.clientX, y0: e.clientY, moved: false };
+  }
+
+  private target(e: PointerEvent) {
+    const d = this.drag!, [w, h] = itemSize(d.it), r = $('bagGrid').getBoundingClientRect(), c = r.width / BAG_W;
+    if (e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom) {
+      const gx = Math.round((e.clientX - r.left) / c - w / 2), gy = Math.round((e.clientY - r.top) / c - h / 2);
+      return { grid: true, gx: Math.max(0, Math.min(BAG_W - w, gx)), gy: Math.max(0, Math.min(BAG_H - h, gy)) };
+    }
+    const eq = (document.elementFromPoint(e.clientX, e.clientY) as HTMLElement | null)?.closest<HTMLElement>('.eq');
+    return { grid: false, slot: eq?.dataset.slot as Slot | undefined, gx: 0, gy: 0 };
+  }
+
+  private move(e: PointerEvent) {
+    const d = this.drag;
+    if (!d) return;
+    if (!d.moved && Math.hypot(e.clientX - d.x0, e.clientY - d.y0) < 6) return;
+    if (!d.moved) { d.moved = true; document.body.appendChild(d.ghost); d.el.classList.add('drag'); }
+    const gw = d.ghost.offsetWidth, gh = d.ghost.offsetHeight;
+    d.ghost.style.left = `${e.clientX - gw / 2}px`; d.ghost.style.top = `${e.clientY - gh / 2}px`;
+    const t = this.target(e), [w, h] = itemSize(d.it);
+    d.drop?.remove(); d.drop = undefined;
+    document.querySelectorAll('.eq.hot').forEach((x) => x.classList.remove('hot'));
+    if (t.grid) {
+      const g = this.game()!, p = g.player;
+      const free = !p.bag.some((o) => o !== d.it && t.gx < o.gx! + itemSize(o)[0] && o.gx! < t.gx + w && t.gy < o.gy! + itemSize(o)[1] && o.gy! < t.gy + h);
+      d.drop = document.createElement('div');
+      d.drop.className = `drop ${free ? '' : 'bad'}`;
+      d.drop.style.cssText = `--x:${t.gx};--y:${t.gy};--w:${w};--h:${h}`;
+      $('bagGrid').appendChild(d.drop);
+    } else if (t.slot === d.it.slot) document.querySelector(`.eq[data-slot="${t.slot}"]`)?.classList.add('hot');
+  }
+
+  private up(e: PointerEvent) {
+    const d = this.drag, g = this.game();
+    if (!d || !g) return;
+    if (!d.moved) {
+      this.sel = typeof d.from === 'number' ? { bag: d.from } : { slot: d.from };
+      this.cancel(); this.render();
+      return;
+    }
+    const t = this.target(e);
+    if (typeof d.from === 'number') {
+      if (t.grid) g.moveInBag(d.from, t.gx, t.gy);
+      else if (t.slot === d.it.slot) g.equipFromBag(d.from);
+    } else if (t.grid) {
+      g.unequip(d.from, t.gx, t.gy);
+    }
+    this.sel = {};
+    this.cancel(); this.render();
+  }
+
+  private cancel() {
+    const d = this.drag;
+    if (!d) return;
+    d.ghost.remove(); d.drop?.remove(); d.el.classList.remove('drag');
+    document.querySelectorAll('.eq.hot').forEach((x) => x.classList.remove('hot'));
+    this.drag = null;
+  }
+}
+
+// ───────── 웨이포인트 ─────────
+export class WaypointWindow {
+  onClose = () => {};
+  constructor(private game: () => Game | null) {
+    $('btnCloseWp').addEventListener('click', () => this.close());
+    $('wpList').addEventListener('click', (e) => {
+      const b = (e.target as HTMLElement).closest('button'), g = this.game();
+      if (!b?.dataset.wp || !g) return;
+      g.useWaypoint(b.dataset.wp);
+      this.close();
+    });
+  }
+  get open() { return !$('wpWin').hidden; }
+  show() {
+    const g = this.game();
+    if (!g) return;
+    const here = g.nearWaypoint()?.id;
+    $('wpList').innerHTML = WAYPOINTS.map((w) => {
+      const on = g.waypoints.has(w.id);
+      return `<div class="item"><b style="color:${on ? '#9fd0ff' : '#6f6757'}">${w.name}</b><div class="btns">
+        <button data-wp="${w.id}" ${!on || w.id === here ? 'disabled' : ''}>${w.id === here ? '현재 위치' : on ? '이동' : '미발견'}</button></div>
+        <small>${on ? '활성화됨' : '가 본 적 없음'}</small></div>`;
+    }).join('');
+    $('wpWin').hidden = false;
+  }
+  close() { $('wpWin').hidden = true; this.onClose(); }
+}

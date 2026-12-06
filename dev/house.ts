@@ -1,0 +1,22 @@
+import * as THREE from 'three';
+import { loadAll } from '../src/render/assets';
+import { buildHouse } from '../src/render/town';
+import { BUILDINGS } from '../src/core/world';
+const q = new URLSearchParams(location.search);
+const r = new THREE.WebGLRenderer({ antialias: true }); r.setSize(innerWidth, innerHeight);
+document.getElementById('v')!.appendChild(r.domElement);
+const s = new THREE.Scene(); s.background = new THREE.Color(0x556070);
+s.add(new THREE.HemisphereLight(0xffffff, 0x444444, 2)); const d = new THREE.DirectionalLight(0xffffff, 2); d.position.set(3, 5, 4); s.add(d);
+s.add(new THREE.GridHelper(20, 10));
+const cam = new THREE.PerspectiveCamera(40, innerWidth / innerHeight, 0.1, 200);
+const a = Number(q.get('a') ?? 0.6), dist = 16;
+cam.position.set(Math.sin(a) * dist, Number(q.get('h') ?? 9), Math.cos(a) * dist); cam.lookAt(0, 2, 0);
+(async () => {
+  await loadAll(['village'], () => {});
+  const roofs: any[] = [];
+  const b = { ...BUILDINGS.find((x) => x.id === (q.get('b') ?? 'potion'))!, x: 0, z: 0 };
+  s.add(buildHouse(b, roofs));
+  if (q.get('roof') !== '0') roofs.forEach((x) => s.add(x.obj));
+  r.render(s, cam);
+  document.body.classList.add('done');
+})();

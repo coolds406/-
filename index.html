@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+<title>잿빛 왕국 — 프로토타입</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;800&family=Noto+Sans+KR:wght@400;700;900&display=swap" rel="stylesheet" />
+</head>
+<body>
+<div id="view"></div>
+
+<!-- 직업 선택 -->
+<section id="select" class="screen">
+  <header class="sel-head">
+    <h1><span class="logo">ASHEN REALM</span>잿빛 왕국</h1>
+    <p>왕이 사라진 뒤 잿가루가 그치지 않는 땅. 직업을 고르고 잿불 마을에서 채비를 마친 뒤 북문을 나서세요.</p>
+  </header>
+  <div id="loading" class="loading"><span id="loadText">불러오는 중…</span><div class="bar"><i id="loadFill"></i></div></div>
+  <div id="cards" class="cards"></div>
+  <p class="credit">3D 모델: Quaternius · Kenney · KayKit by Kay Lousberg (CC0) · 아이콘: game-icons.net — Lorc, Delapouite, Skoll, sbed, Carl Olsen (CC BY 3.0)</p>
+  <p class="hint">PC: WASD 이동 · 스페이스 공격 · 1~6 스킬 · F 물약 · E 대화 · I 가방 · K 스킬 · P 마을 포탈 · T 자동전투 &nbsp;|&nbsp; 모바일: 왼쪽 드래그 이동 · 오른쪽 버튼</p>
+</section>
+
+<!-- 전투 화면 HUD -->
+<section id="hud" hidden>
+  <div class="status">
+    <div class="portrait" id="portrait"></div>
+    <div class="bars">
+      <div class="name"><b id="hName"></b> <span id="hLv"></span></div>
+      <div class="bar hp"><i id="hpFill"></i><span id="hpText"></span></div>
+      <div class="bar mp"><i id="mpFill"></i><span id="mpText"></span></div>
+      <div class="bar xp"><i id="xpFill"></i></div>
+    </div>
+  </div>
+  <div class="top-right">
+    <div class="chip">골드 <b id="gold">0</b></div>
+    <div class="chip">처치 <b id="kills">0</b></div>
+    <button class="ibtn" id="btnSkills" aria-label="스킬">스킬<i id="spBadge" class="badge" hidden></i></button>
+    <button class="ibtn" id="btnEquip" aria-label="가방">가방</button>
+    <button class="ibtn" id="btnMenu" aria-label="직업 변경">직업</button>
+  </div>
+  <div class="zone-tag" id="zoneTag"></div>
+  <canvas id="minimap" class="minimap" width="150" height="186" aria-label="미니맵"></canvas>
+  <div class="bossbar" id="bossBar" hidden><b id="bossName"></b><div class="bar"><i id="bossHp"></i></div></div>
+
+  <div id="loot" class="loot"></div>
+  <div id="toast" class="toast"></div>
+  <div id="nums"></div>
+
+  <div id="stickZone" class="stick-zone"><div id="stick" class="stick"><div id="knob"></div></div></div>
+
+  <button id="btnTalk" class="talk" hidden>대화</button>
+  <div class="actions">
+    <button id="btnAuto" class="auto">AUTO</button>
+    <button id="btnPotion" class="potion"><span>물약</span><b id="potions">0</b></button>
+    <button id="btnPortal" class="portal" aria-label="마을 포탈"><span>포탈</span></button>
+    <button id="sk0" class="skill"></button>
+    <button id="sk1" class="skill"></button>
+    <button id="sk2" class="skill"></button>
+    <button id="sk3" class="skill"></button>
+    <button id="sk4" class="skill"></button>
+    <button id="sk5" class="skill"></button>
+    <button id="btnAttack" class="attack"></button>
+  </div>
+</section>
+
+<div id="dead" class="modal" hidden>
+  <div class="panel">
+    <h2>쓰러졌습니다</h2>
+    <p>골드의 10%를 잃었습니다. 잿불 마을 광장에서 다시 시작합니다.</p>
+    <button id="btnRevive" class="primary">다시 일어나기</button>
+  </div>
+</div>
+
+<div id="equip" class="modal" hidden>
+  <div class="panel inv">
+    <div class="shop-head"><div><h2>장비 · 가방</h2><span>끌어서 옮기고, 장비 칸에 놓으면 장착합니다</span></div><div class="chip">골드 <b id="invGold">0</b></div></div>
+    <div class="inv-top"><div id="doll" class="doll"></div><div id="statList" class="stats"></div></div>
+    <div class="bag-wrap"><div id="bagGrid" class="bag-grid"></div></div>
+    <div id="invInfo" class="inv-info"><span class="empty">아이템을 누르면 정보가 보입니다.</span></div>
+    <div class="row end"><button id="btnSort" class="alt">가방 정리</button><button id="btnCloseEquip" class="primary">닫기</button></div>
+  </div>
+</div>
+
+<div id="skillWin" class="modal" hidden>
+  <div class="panel wide">
+    <div class="shop-head"><div><h2>스킬</h2><span>레벨이 오르면 새 스킬을 배우고, 스킬 포인트로 단계를 올립니다</span></div><div class="chip">스킬 포인트 <b id="spCount">0</b></div></div>
+    <div id="slotBar" class="slotbar"></div>
+    <div id="skTabs" class="tabs"></div>
+    <div id="skList" class="items"></div>
+    <button id="btnCloseSkill" class="primary">닫기</button>
+  </div>
+</div>
+
+<div id="wpWin" class="modal" hidden>
+  <div class="panel">
+    <h2>웨이포인트</h2>
+    <p>한 번 가 본 웨이포인트 사이를 순간이동합니다.</p>
+    <div id="wpList" class="items"></div>
+    <button id="btnCloseWp" class="primary">닫기</button>
+  </div>
+</div>
+
+<div id="shop" class="modal" hidden>
+  <div class="panel wide">
+    <div class="shop-head"><div><h2 id="shopName"></h2><span id="shopTitle"></span></div><div class="chip">골드 <b id="shopGold">0</b></div></div>
+    <p id="shopLine" class="line"></p>
+    <div id="shopTabs" class="tabs"></div>
+    <div id="shopBody"></div>
+    <p id="shopMsg" class="msg"></p>
+    <button id="btnCloseShop" class="primary">닫기</button>
+  </div>
+</div>
+
+<script type="module" src="./src/main.ts"></script>
+</body>
+</html>

@@ -1,0 +1,35 @@
+import type { ClassId, Item, Listing, Slot } from './types';
+import type { Game } from './game';
+
+// 저장은 이 파일 한 곳에서만 한다. 지금은 브라우저 localStorage,
+// 모바일 앱으로 옮길 때는 여기만 기기 저장소(Capacitor Preferences)로 바꾸면 된다.
+export interface SaveData {
+  level: number; xp: number; gold: number; potions: number; kills: number; bossCounter: number;
+  equip: Partial<Record<Slot, Item>>;
+  bag?: Item[];
+  listings?: Listing[];
+  ranks?: Record<string, number>;
+  slots?: (string | null)[];
+  skillPoints?: number;
+  waypoints?: string[];
+}
+
+const KEY = (c: ClassId) => `ashen-realm:v1:${c}`;
+
+export function loadSave(c: ClassId): SaveData | undefined {
+  try {
+    const raw = localStorage.getItem(KEY(c));
+    return raw ? (JSON.parse(raw) as SaveData) : undefined;
+  } catch { return undefined; }
+}
+
+export function writeSave(g: Game) {
+  const p = g.player;
+  const data: SaveData = { level: p.level, xp: p.xp, gold: p.gold, potions: p.potions, kills: p.kills, bossCounter: g.bossCounter, equip: p.equip,
+    bag: p.bag, listings: g.market.filter((l) => l.mine), ranks: p.ranks, slots: p.slots, skillPoints: p.skillPoints, waypoints: [...g.waypoints] };
+  try { localStorage.setItem(KEY(p.cls.id), JSON.stringify(data)); } catch { /* 저장 불가 환경이면 무시 */ }
+}
+
+export function clearSave(c: ClassId) {
+  try { localStorage.removeItem(KEY(c)); } catch { /* 무시 */ }
+}

@@ -1,0 +1,201 @@
+// 게임 로직에서 쓰는 공통 타입. 렌더링(Three.js)과 분리되어 있어
+// 나중에 3D 엔진을 바꾸거나 서버로 옮겨도 이 부분은 그대로 쓸 수 있다.
+
+export type ClassId = 'warrior' | 'rogue' | 'archer' | 'mage';
+
+export interface Vec { x: number; z: number }
+
+export type SkillKind =
+  | 'melee'      // 전방 부채꼴 근접 공격
+  | 'projectile' // 투사체
+  | 'nova'       // 자신 주변 원형 범위
+  | 'blast'      // 대상 위치 원형 범위
+  | 'dash'       // 돌진(경로상 적 피해)
+  | 'leap'       // 대상 뒤로 순간이동 후 일격
+  | 'heal'       // 회복
+  | 'buff'       // 강화 (방어/은신)
+  | 'drain'      // 주변 피해 + 흡혈
+  | 'whirl'      // 회전하며 이동, 일정 간격으로 주변 피해
+  | 'rain'       // 지정 지점에 여러 번 떨어지는 공격
+  | 'chain'      // 적 사이를 튀는 번개
+  | 'volley'     // 주변 여러 적에게 각각 투사체
+  | 'meteor';    // 잠시 뒤 떨어지는 큰 폭발
+
+export type PassiveStat = 'hpPct' | 'mpPct' | 'atkPct' | 'defPct' | 'crit' | 'critDmg' | 'speedPct' | 'leech' | 'dodge' | 'mpRegenPct';
+
+export interface SkillDef {
+  id: string;
+  name: string;
+  icon: string;      // 버튼에 그릴 짧은 글자
+  kind: SkillKind;
+  cd: number;        // 재사용 대기시간(초)
+  mp: number;        // 마나 소모
+  range: number;     // 사거리
+  radius?: number;   // 범위 반경
+  arc?: number;      // 근접 부채꼴 각도(라디안)
+  power: number;     // 공격력 배율 (회복은 최대 체력 비율)
+  count?: number;    // 투사체 개수 / 타격 횟수
+  spread?: number;   // 투사체 퍼짐 각도
+  pierce?: boolean;
+  duration?: number; // 버프 지속시간
+  color: number;
+  desc: string;
+  role: 'attack' | 'aoe' | 'mobility' | 'survival' | 'buff'; // 자동전투 AI가 사용 시점을 정할 때 사용
+  type?: 'active' | 'passive';
+  req?: number;      // 배우는 레벨
+  buff?: 'guard' | 'stealth' | 'rage' | 'barrier';
+  slow?: number;     // 맞은 적 둔화(초)
+  dot?: number;      // 3초 동안 들어가는 지속 피해 (공격력 배율)
+  hits?: number;     // whirl/rain 타격 횟수
+  delay?: number;    // meteor 낙하 시간
+  passive?: Partial<Record<PassiveStat, number>>; // 패시브: 1단계당 증가량
+}
+
+export interface Growth { hp: number; mp: number; atk: number; def: number }
+
+export interface ClassDef {
+  id: ClassId;
+  name: string;
+  title: string;
+  color: number;
+  hp: number; mp: number; atk: number; def: number;
+  speed: number; crit: number; critDmg: number;
+  growth: Growth;
+  ranged: boolean;
+  attack: SkillDef;
+  skills: SkillDef[];     // 액티브 (배우는 레벨 순)
+  passives: SkillDef[];
+  desc: string;
+  branches: { name: string; desc: string }[];
+}
+
+export type Rarity = 'common' | 'magic' | 'rare' | 'legendary';
+export type Slot = 'weapon' | 'armor' | 'ring';
+
+export interface Item {
+  id: number;
+  name: string;
+  slot: Slot;
+  rarity: Rarity;
+  ilvl: number;
+  atk: number; def: number; hp: number; crit: number;
+  plus?: number;   // 강화 단계 (+0 ~ +10)
+  gx?: number; gy?: number; // 가방 칸 위치
+}
+
+export interface Listing { item: Item; price: number; mine: boolean; t: number }
+
+export interface Unit {
+  id: number;
+  pos: Vec;
+  facing: number;
+  hp: number;
+  maxHp: number;
+  radius: number;
+  speed: number;
+  hitFlash: number;
+}
+
+export interface Player extends Unit {
+  cls: ClassDef;
+  level: number;
+  xp: number;
+  mp: number;
+  maxMp: number;
+  atk: number;
+  def: number;
+  crit: number;
+  critDmg: number;
+  gold: number;
+  potions: number;
+  potionCd: number;
+  cds: Record<string, number>;
+  attackTimer: number;   // 기본 공격 간격
+  actionLock: number;    // 공격 동작 중 이동 감속
+  swing: number;         // 렌더러용 휘두르기 애니메이션 값 (1 → 0)
+  guard: number;         // 방어 버프 남은 시간
+  stealth: number;       // 은신 남은 시간
+  dash: { dir: Vec; t: number; speed: number; skill: SkillDef; hit: Set<number> } | null;
+  equip: Partial<Record<Slot, Item>>;
+  bag: Item[];           // 가방 (칸 격자)
+  ranks: Record<string, number>; // 배운 스킬 단계 (0 = 아직 못 배움)
+  slots: (string | null)[];      // 스킬 바 6칸
+  skillPoints: number;
+  rage: number;          // 공격력 버프 남은 시간
+  barrier: number;       // 보호막 남은 흡수량
+  bonus: Record<string, number>; // 패시브 합계 (speedPct, leech, dodge, mpRegenPct)
+  whirl: { t: number; next: number; every: number; s: SkillDef } | null;
+  kills: number;
+  dead: boolean;
+}
+
+export type MonsterKind = 'minion' | 'stalker' | 'caster' | 'warden';
+
+export interface Monster extends Unit {
+  kind: MonsterKind;
+  name: string;
+  level: number;
+  atk: number;
+  def: number;
+  xp: number;
+  attackCd: number;
+  windup: number;        // 공격 예고 시간 (보스 내려찍기 등)
+  elite: boolean;
+  boss: boolean;
+  slow: number;
+  dot: number;           // 남은 지속 피해 (초당)
+  dotT: number;
+}
+
+export interface Projectile {
+  id: number;
+  pos: Vec;
+  vel: Vec;
+  dmg: number;
+  crit: boolean;
+  radius: number;
+  life: number;
+  owner: 'player' | 'monster';
+  pierce: boolean;
+  hit: Set<number>;
+  color: number;
+  explode?: number;      // 폭발 반경
+  skill?: string;
+  slow?: number;
+  dot?: number;
+}
+
+export interface Drop {
+  id: number;
+  pos: Vec;
+  kind: 'gold' | 'potion' | 'item';
+  amount: number;
+  item?: Item;
+  age: number;
+}
+
+export type FxKind = 'slash' | 'ring' | 'blast' | 'dash' | 'heal' | 'drain' | 'smoke' | 'slam' | 'whirl' | 'chain' | 'meteorWarn' | 'meteor' | 'rainDrop'
+  | 'buff' | 'frost' | 'shock' | 'hit' | 'portal' | 'teleport';
+
+export type GameEvent =
+  | { type: 'damage'; pos: Vec; amount: number; crit: boolean; toPlayer: boolean }
+  | { type: 'heal'; pos: Vec; amount: number }
+  | { type: 'fx'; fx: FxKind; pos: Vec; radius: number; color: number; angle?: number; arc?: number; to?: Vec[]; skill?: string; t?: number }
+  | { type: 'death'; id: number; pos: Vec; boss: boolean }
+  | { type: 'levelup'; level: number }
+  | { type: 'loot'; text: string; rarity?: Rarity }
+  | { type: 'toast'; text: string }
+  | { type: 'cast'; skill: string }
+  | { type: 'zone'; name: string; lv: [number, number]; safe: boolean }
+  | { type: 'learn'; skill: SkillDef }
+  | { type: 'teleport' }
+  | { type: 'playerDied' };
+
+export interface Input {
+  move: Vec;          // 길이 0~1
+  attack: boolean;
+  skills: boolean[];  // 스킬 바 1~6
+  potion: boolean;
+  interact?: boolean; // NPC 대화
+  portal?: boolean;   // 마을 귀환 포탈
+}
