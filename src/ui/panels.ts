@@ -38,11 +38,12 @@ export class SkillWindow {
         const i = Number(b.dataset.slot), id = b.dataset.id!;
         g.setSlot(i, g.player.slots[i] === id ? null : id);
       }
-      if (b.dataset.branch) {
-        const br = g.player.cls.branches.find((x) => x.id === b.dataset.branch)!;
-        const change = !!g.player.branch;
-        if (!confirm(change ? `${br.name}(으)로 갈래를 바꿀까요? ${respecCost(g.player.level)} 골드가 들고, 지금 갈래 스킬에 쓴 포인트는 돌려받습니다.` : `${br.name}(으)로 전직할까요? 나중에 골드를 내고 바꿀 수 있습니다.`)) return;
-        const r = g.chooseBranch(br.id);
+      // 브라우저 confirm()은 아티팩트(샌드박스) 안에서 막히므로 게임 안 확인창을 쓴다
+      if (b.dataset.branch) { this.pending = b.dataset.branch; this.msg = ''; }
+      if (b.dataset.advNo !== undefined) this.pending = null;
+      if (b.dataset.advYes !== undefined && this.pending) {
+        const r = g.chooseBranch(this.pending);
+        this.pending = null;
         this.msg = r.msg;
         if (r.ok) { this.tab = 'active'; dispatchEvent(new Event('ashen:flush')); }
       }
@@ -56,8 +57,9 @@ export class SkillWindow {
     });
   }
   private msg = '';
+  private pending: string | null = null;
   get open() { return !$('skillWin').hidden; }
-  show() { const g = this.game(); if (g?.canAdvance()) this.tab = 'branch'; $('skillWin').hidden = false; this.render(); }
+  show() { const g = this.game(); this.pending = null; if (g?.canAdvance()) this.tab = 'branch'; $('skillWin').hidden = false; this.render(); }
   close() { $('skillWin').hidden = true; this.msg = ''; this.onClose(); }
 
   private row(g: Game, s: SkillDef) {
@@ -88,7 +90,12 @@ export class SkillWindow {
       ? `<p class="adv-note">Lv.${ADV_LEVEL}이 되면 세 갈래 가운데 하나를 골라 전직합니다. 갈래마다 새 스킬 4개와 패시브 2개를 배웁니다. 지금 Lv.${p.level}</p>`
       : cur ? `<p class="adv-note">지금 <b style="color:${hex(cur.color)}">${cur.name}</b>의 길을 걷고 있습니다. 다른 갈래로 바꾸려면 ${respecCost(p.level)} 골드가 듭니다.</p>`
         : '<p class="adv-note on">전직할 수 있습니다! 걸어갈 길을 고르세요.</p>';
-    return head + (this.msg ? `<p class="adv-msg">${esc(this.msg)}</p>` : '') + `<div class="adv-cards">${p.cls.branches.map((b) => {
+    const pb = this.pending ? p.cls.branches.find((b) => b.id === this.pending) : null;
+    const ask = pb ? `<div class="adv-ask" style="--bc:${hex(pb.color)}"><p>${p.branch
+      ? `<b>${pb.name}</b>(으)로 갈래를 바꿀까요? <b>${respecCost(p.level)} 골드</b>가 들고, 지금 갈래 스킬에 쓴 포인트는 돌려받습니다.`
+      : `<b>${pb.name}</b>(으)로 전직할까요? 나중에 골드를 내고 바꿀 수 있습니다.`}</p>
+      <div class="row"><button class="alt" data-adv-no>취소</button><button class="primary" data-adv-yes>전직하기</button></div></div>` : '';
+    return head + (this.msg ? `<p class="adv-msg">${esc(this.msg)}</p>` : '') + ask + `<div class="adv-cards">${p.cls.branches.map((b) => {
       const mine = b.id === p.branch;
       const btn = mine ? '<span class="adv-cur">지금 갈래</span>' : `<button class="primary" data-branch="${b.id}" ${p.level < ADV_LEVEL ? 'disabled' : ''}>${p.branch ? '이 갈래로 바꾸기' : '이 길을 걷는다'}</button>`;
       return `<div class="adv-card${mine ? ' mine' : ''}" style="--bc:${hex(b.color)}">
@@ -106,7 +113,7 @@ export class SkillWindow {
     $('slotBar').innerHTML = p.slots.map((id, i) => `<button data-i="${i}" title="${id ? '눌러서 비우기' : '빈 칸'}" style="${id ? `background-image:url(${iconUrl(id)})` : ''}">${id ? '' : '+'}<span>${i + 1}</span></button>`).join('');
     const tabName = { active: '액티브', passive: '패시브', branch: g.canAdvance() ? '전직 !' : '전직' };
     $('skTabs').innerHTML = (['active', 'passive', 'branch'] as const).map((t) => `<button data-tab="${t}" class="${this.tab === t ? 'on' : ''}${t === 'branch' && g.canAdvance() ? ' glow' : ''}">${tabName[t]}</button>`).join('');
-    if (this.tab === 'branch') { $('skList').innerHTML = this.branchTab(g); return; }
+    if (this.tab === 'branch') { $('skList').innerHTML = this.branchTab(g); document.querySelector('.adv-ask')?.scrollIntoView({ block: 'center', behavior: 'smooth' }); return; }
     const br = g.branchDef();
     const base = this.tab === 'active' ? c.skills : c.passives;
     const extra = br ? (this.tab === 'active' ? br.skills : br.passives) : [];

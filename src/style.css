@@ -282,3 +282,5 @@ body:not(.ready) .card{opacity:.55;pointer-events:none}
   .doll{--cell:44px}
 }
 .doll .eq[data-slot=ring] em,.doll .eq[data-slot=amulet] em{font-size:9px;top:-2px;left:3px}
+.adv-ask{margin:10px 0 14px;padding:14px 16px;border-radius:12px;border:1px solid var(--bc);background:color-mix(in srgb,var(--bc) 14%,#14111a);box-shadow:0 0 24px color-mix(in srgb,var(--bc) 30%,transparent)}
+.adv-ask p{margin:0 0 10px;color:#efe6d6}.adv-ask .row{display:flex;gap:10px;justify-content:flex-end}.adv-ask .row .primary{width:auto;padding:0 22px}
