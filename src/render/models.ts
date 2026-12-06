@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { ClassId, MonsterKind } from '../core/types';
-import { Animator, attach, cloneChar, composeHuman, pieceSized, type HumanSpec } from './assets';
+import { Animator, attach, cloneChar, composeHuman, HumanAnimator, pieceSized, type AnyAnimator, type HumanSpec } from './assets';
 
 // 직업·몬스터별 모델 파일과 동작(애니메이션) 이름.
 // 모델을 바꾸고 싶으면 이 표만 고치면 된다.
@@ -32,18 +32,31 @@ export const HUMAN_FILES = ['h_base_m', 'h_base_f', 'h_anims', 'o_ranger_m', 'o_
   'hair_beard', 'hair_buns', 'hair_buzzed', 'hair_long', 'hair_simpleparted', 'weapons'];
 
 // 동작 이름 (Universal Animation Library)
-export const HA = { idle: 'Idle_Loop', combatIdle: 'Sword_Idle', run: 'Jog_Fwd_Loop', walk: 'Walk_Loop', hit: 'Hit_Chest', death: 'Death01' };
+export const HA = { idle: 'Idle_Loop', combatIdle: 'Sword_Idle', run: 'Jog_Fwd_Loop', walk: 'Walk_Loop', sprint: 'Sprint_Loop', hit: 'Hit_Chest', death: 'Death01' };
+// 걷기·달리기·질주 동작의 원래 이동 속도(m/s) — 발이 미끄러지지 않게 재생 속도를 맞춘다 (tools 측정값)
+export const GAIT = { walk: 1.1, jog: 4.4, sprint: 7.0 };
+// 직업별 전투 대기 자세
+export const COMBAT_IDLE: Record<ClassId, string> = { warrior: 'Sword_Idle', rogue: 'Sword_Idle', archer: 'Pistol_Idle_Loop', mage: 'Spell_Simple_Idle_Loop' };
 
-// 스킬 id → [동작 이름, 재생 속도]
-export const SKILL_ANIM: Record<string, [string, number]> = {
-  w0: ['Sword_Regular_A', 1.6], w1: ['Sword_Regular_C', 1.5], w2: ['Sword_Regular_Combo', 1.8], w3: ['Sword_Regular_B', 1.4],
-  w4: ['Idle_Rail_Call', 1.6], w5: ['NinjaJump_Land', 1.4], w6: ['Idle_Rail_Call', 1.4], w7: ['Sword_Regular_Combo', 2.2],
-  r0: ['Punch_Jab', 1.8], r1: ['Punch_Jab', 1.4], r2: ['Punch_Cross', 1.6], r3: ['NinjaJump_Land', 1.6],
-  r4: ['Roll', 1.7], r5: ['OverhandThrow', 1.7], r6: ['OverhandThrow', 1.5], r7: ['Spell_Simple_Enter', 1.6],
-  a0: ['Pistol_Shoot', 1.6], a1: ['Pistol_Shoot', 1.0], a2: ['Pistol_Shoot', 1.2], a3: ['Roll', 1.6],
+// 스킬 id → [동작 이름, 재생 속도, 옵션]
+// full: 움직이는 중에도 온몸으로 (구르기·도약·돌진), upper: 서 있어도 상체만 (외침·방어)
+type SA = [string, number, { full?: boolean; upper?: boolean; then?: [string, number] }?];
+export const SKILL_ANIM: Record<string, SA> = {
+  w1: ['Sword_Regular_C', 1.7], w2: ['Sword_Regular_Combo', 1.9], w3: ['Shield_Dash_RM', 1.5, { full: true }],
+  w4: ['Sword_Block', 1.3, { upper: true }], w5: ['NinjaJump_Land', 1.4, { full: true }], w6: ['Idle_Rail_Call', 1.5, { upper: true }], w7: ['Sword_Regular_Combo', 2.2],
+  r1: ['Punch_Jab', 1.5], r2: ['Melee_Hook', 1.4], r3: ['NinjaJump_Land', 1.6, { full: true }],
+  r4: ['Roll', 1.7, { full: true }], r5: ['OverhandThrow', 1.7], r6: ['OverhandThrow', 1.5], r7: ['Spell_Simple_Enter', 1.6],
+  a1: ['Pistol_Shoot', 1.0], a2: ['Pistol_Shoot', 1.2], a3: ['Roll', 1.6, { full: true }],
   a4: ['Spell_Simple_Shoot', 1.4], a5: ['Pistol_Shoot', 1.1], a6: ['Pistol_Shoot', 1.2], a7: ['Pistol_Shoot', 2.4],
-  m0: ['Spell_Simple_Shoot', 1.6], m1: ['Spell_Simple_Shoot', 1.2], m2: ['Spell_Simple_Enter', 1.4], m3: ['Spell_Simple_Shoot', 1.5],
-  m4: ['Spell_Simple_Enter', 1.6], m5: ['Spell_Simple_Enter', 1.8], m6: ['Spell_Simple_Enter', 1.4], m7: ['Spell_Simple_Enter', 1.0],
+  m1: ['Spell_Simple_Shoot', 1.2], m2: ['Spell_Simple_Enter', 1.4, { upper: true }], m3: ['Spell_Simple_Shoot', 1.5],
+  m4: ['Spell_Simple_Enter', 1.6], m5: ['Spell_Simple_Enter', 1.8], m6: ['Spell_Simple_Enter', 1.4, { upper: true }], m7: ['Spell_Simple_Enter', 1.0],
+};
+// 기본 공격 연속기: 이어서 누르면 다음 동작, 멈추면 마무리(회수) 동작으로 자연스럽게 돌아간다
+export const COMBO: Record<ClassId, SA[]> = {
+  warrior: [['Sword_Regular_A', 1.5, { then: ['Sword_Regular_A_Rec', 1.4] }], ['Sword_Regular_B', 1.5, { then: ['Sword_Regular_B_Rec', 1.4] }], ['Sword_Regular_C', 1.9]],
+  rogue: [['Punch_Jab', 1.8], ['Punch_Cross', 1.7], ['Melee_Hook', 1.6]],
+  archer: [['Pistol_Shoot', 1.6]],
+  mage: [['Spell_Simple_Shoot', 1.6]],
 };
 
 export function attachGrip(model: THREE.Object3D, g: Grip) {
@@ -61,7 +74,7 @@ export function attachGrip(model: THREE.Object3D, g: Grip) {
   bone.add(pivot);
 }
 
-export function makeHuman(look: HumanLook, idle = HA.idle): Rig {
+export function makeHuman(look: HumanLook, idle = HA.idle, layered = false): Rig {
   const c = composeHuman(look);
   c.holder.updateMatrixWorld(true);
   for (const g of look.weapons) attachGrip(c.model, g);
@@ -71,27 +84,46 @@ export function makeHuman(look: HumanLook, idle = HA.idle): Rig {
     if (!m.isMesh) return;
     (Array.isArray(m.material) ? m.material : [m.material]).forEach((mt) => { if (!mats.includes(mt as THREE.MeshStandardMaterial)) mats.push(mt as THREE.MeshStandardMaterial); });
   });
-  const anim = new Animator(c.model, c.clips);
+  const anim = layered ? new HumanAnimator(c.model, c.clips) : new Animator(c.model, c.clips);
   anim.loop(idle);
-  return { root: c.holder, anim, mats, tint: new THREE.Color(0, 0, 0), windup: 0, deadT: 0 };
+  return { root: c.holder, body: c.model, anim, mats, tint: new THREE.Color(0, 0, 0), windup: 0, deadT: 0, type: 'human', lunge: 0, flinch: 0 };
 }
 
-export function makeHero(id: ClassId): Rig { return makeHuman(HERO_LOOK[id]); }
+export function makeHero(id: ClassId): Rig { return makeHuman(HERO_LOOK[id], HA.idle, true); }
 
-export interface MonsterLook {
-  model: string; height: number; walk: string; walkSpeed: number; attack: string; attackSpeed: number;
-  weapons: [bone: string, item: string, scale: number][];
-}
+// ───────── 몬스터 생김새 ─────────
+// kay: KayKit 해골 (땅에서 기어 나옴) · beast: 늑대 (동작은 걷기·달리기·둘러보기뿐이라 공격·피격·죽음은 몸을 직접 움직인다)
+// human: 사람 모델 (도적·약탈자)
+type KayLook = { type: 'kay'; model: string; height: number; walk: string; walkSpeed: number; attack: string; attackSpeed: number; weapons: [bone: string, item: string, scale: number][]; color?: number };
+type BeastLook = { type: 'beast'; height: number; color: number; walkSpeed: number };
+type ManLook = { type: 'human'; look: HumanLook; idle: string; walk: string; attack: string; attackSpeed: number };
+export type MonsterLook = KayLook | BeastLook | ManLook;
+
+const ICE = 0x9ec8ff;
+const bandit = (tint: number, weapons: Grip[], base: 'm' | 'f' = 'm', height = 1.78): HumanLook => ({ base, outfit: `o_ranger_${base}`, hood: true, hair: [], tint, weapons, height });
 export const MONSTER_LOOK: Record<MonsterKind, MonsterLook> = {
-  minion: { model: 'mon_minion', height: 1.5, walk: 'Walking_D_Skeletons', walkSpeed: 1.2, attack: '1H_Melee_Attack_Chop', attackSpeed: 1.6, weapons: [['handslot.r', 'w_blade', 1]] },
-  stalker: { model: 'mon_rogue', height: 1.55, walk: 'Running_C', walkSpeed: 1.0, attack: '1H_Melee_Attack_Stab', attackSpeed: 1.9, weapons: [['handslot.r', 'w_blade', 1], ['handslot.l', 'w_blade', 1]] },
-  caster: { model: 'mon_mage', height: 1.6, walk: 'Walking_D_Skeletons', walkSpeed: 1.1, attack: 'Spellcast_Shoot', attackSpeed: 1.4, weapons: [['handslot.r', 'w_staff', 1]] },
-  warden: { model: 'mon_warrior', height: 3.6, walk: 'Walking_D_Skeletons', walkSpeed: 0.9, attack: '1H_Melee_Attack_Jump_Chop', attackSpeed: 1.0, weapons: [['handslot.r', 'w_axe', 1.3], ['handslot.l', 'w_shield', 1.1]] },
+  minion: { type: 'kay', model: 'mon_minion', height: 1.5, walk: 'Walking_D_Skeletons', walkSpeed: 1.2, attack: '1H_Melee_Attack_Chop', attackSpeed: 1.6, weapons: [['handslot.r', 'w_blade', 1]] },
+  stalker: { type: 'kay', model: 'mon_rogue', height: 1.55, walk: 'Running_C', walkSpeed: 1.0, attack: '1H_Melee_Attack_Stab', attackSpeed: 1.9, weapons: [['handslot.r', 'w_blade', 1], ['handslot.l', 'w_blade', 1]] },
+  caster: { type: 'kay', model: 'mon_mage', height: 1.6, walk: 'Walking_D_Skeletons', walkSpeed: 1.1, attack: 'Spellcast_Shoot', attackSpeed: 1.4, weapons: [['handslot.r', 'w_staff', 1]] },
+  warden: { type: 'kay', model: 'mon_warrior', height: 3.6, walk: 'Walking_D_Skeletons', walkSpeed: 0.9, attack: '1H_Melee_Attack_Jump_Chop', attackSpeed: 1.0, weapons: [['handslot.r', 'w_axe', 1.3], ['handslot.l', 'w_shield', 1.1]] },
+  wolf: { type: 'beast', height: 1.05, color: 0x8c8478, walkSpeed: 1 },
+  alphaWolf: { type: 'beast', height: 1.6, color: 0x3a3430, walkSpeed: 0.8 },
+  frostWolf: { type: 'beast', height: 1.15, color: 0xe4ecf6, walkSpeed: 1 },
+  bandit: { type: 'human', look: bandit(0x6a5a48, [GRIPS.swordR]), idle: 'Sword_Idle', walk: 'Jog_Fwd_Loop', attack: 'Sword_Regular_A', attackSpeed: 1.3 },
+  banditArcher: { type: 'human', look: bandit(0x5a6248, [GRIPS.bowL], 'f', 1.7), idle: 'Pistol_Idle_Loop', walk: 'Jog_Fwd_Loop', attack: 'Pistol_Shoot', attackSpeed: 1.2 },
+  banditChief: { type: 'human', look: { base: 'm', outfit: 'o_ranger_m', hood: false, hair: ['hair_buzzed', 'hair_beard'], hairColor: 0x7a2a18, tint: 0xa04838, weapons: [GRIPS.axeR, GRIPS.shieldL], height: 2.15 }, idle: 'Sword_Idle', walk: 'Jog_Fwd_Loop', attack: 'Sword_Regular_C', attackSpeed: 1.5 },
+  raider: { type: 'human', look: bandit(0x7a8aa4, [GRIPS.axeR, GRIPS.shieldL]), idle: 'Sword_Idle', walk: 'Jog_Fwd_Loop', attack: 'Sword_Regular_B', attackSpeed: 1.3 },
+  raiderArcher: { type: 'human', look: bandit(0x8a98b0, [GRIPS.bowL], 'f', 1.72), idle: 'Pistol_Idle_Loop', walk: 'Jog_Fwd_Loop', attack: 'Pistol_Shoot', attackSpeed: 1.2 },
+  wraith: { type: 'kay', model: 'mon_mage', height: 1.7, walk: 'Walking_D_Skeletons', walkSpeed: 1.1, attack: 'Spellcast_Shoot', attackSpeed: 1.4, weapons: [['handslot.r', 'w_staff', 1]], color: ICE },
+  frostKnight: { type: 'kay', model: 'mon_warrior', height: 2.1, walk: 'Walking_D_Skeletons', walkSpeed: 1.0, attack: '1H_Melee_Attack_Chop', attackSpeed: 1.3, weapons: [['handslot.r', 'w_axe', 1.1], ['handslot.l', 'w_shield', 1]], color: ICE },
+  frostLord: { type: 'kay', model: 'mon_warrior', height: 3.9, walk: 'Walking_D_Skeletons', walkSpeed: 0.9, attack: '1H_Melee_Attack_Jump_Chop', attackSpeed: 1.0, weapons: [['handslot.r', 'w_axe', 1.4], ['handslot.l', 'w_shield', 1.2]], color: 0x7ab0ff },
 };
+export const isBeast = (k: MonsterKind) => MONSTER_LOOK[k].type === 'beast';
 
 export interface Rig {
   root: THREE.Group;
-  anim: Animator;
+  body?: THREE.Object3D; // 기울이기·찌르기를 줄 안쪽 모델
+  anim: AnyAnimator;
   mats: THREE.MeshStandardMaterial[];
   bar?: THREE.Group;
   barFill?: THREE.Mesh;
@@ -99,15 +131,35 @@ export interface Rig {
   windup: number;      // 직전 프레임의 공격 예고 값
   deadT: number;       // 쓰러진 뒤 경과 시간
   head?: THREE.Object3D;
+  type: MonsterLook['type'];
+  lunge: number;       // 늑대 물기 동작 (1 → 0)
+  flinch: number;      // 피격 움찔 (1 → 0)
 }
 
-export function makeMonster(kind: MonsterKind, elite: boolean): Rig {
-  const look = MONSTER_LOOK[kind];
-  const c = cloneChar(look.model, look.height * (elite ? 1.25 : 1));
+function monsterBody(kind: MonsterKind, elite: boolean) {
+  const look = MONSTER_LOOK[kind], k = elite ? 1.25 : 1;
+  if (look.type === 'human') {
+    const r = makeHuman({ ...look.look, height: (look.look.height ?? 1.8) * k }, look.idle);
+    return { holder: r.root, model: r.body!, anim: r.anim, height: (look.look.height ?? 1.8) * k };
+  }
+  if (look.type === 'beast') {
+    const c = cloneChar('wolf', look.height * k);
+    for (const m of c.mats) m.color.setHex(look.color);
+    const anim = new Animator(c.model, c.clips);
+    anim.loop('Survey');
+    return { holder: c.holder, model: c.model, anim, height: look.height * k };
+  }
+  const c = cloneChar(look.model, look.height * k);
   for (const [bone, item, s] of look.weapons) attach(c.model, bone, item, s);
   const anim = new Animator(c.model, c.clips);
   anim.loop('Idle_Combat');
   anim.play('Spawn_Ground_Skeletons', 1.6); // 땅에서 기어 나온다
+  return { holder: c.holder, model: c.model, anim, height: look.height * k };
+}
+
+export function makeMonster(kind: MonsterKind, elite: boolean): Rig {
+  const look = MONSTER_LOOK[kind];
+  const c = monsterBody(kind, elite);
   const tint = new THREE.Color(0, 0, 0);
   if (elite) {
     tint.setRGB(0.35, 0.22, 0.02);
@@ -119,15 +171,21 @@ export function makeMonster(kind: MonsterKind, elite: boolean): Rig {
   const mats: THREE.MeshStandardMaterial[] = [];
   c.model.traverse((o) => {
     const m = o as THREE.Mesh;
-    if (m.isMesh) {
-      if (!c.mats.includes(m.material as THREE.MeshStandardMaterial)) m.material = (m.material as THREE.MeshStandardMaterial).clone();
-      mats.push(m.material as THREE.MeshStandardMaterial);
+    if (!m.isMesh) return;
+    const list = (Array.isArray(m.material) ? m.material : [m.material]).map((mt) => (mats.includes(mt as THREE.MeshStandardMaterial) ? mt : (mt as THREE.MeshStandardMaterial).clone()));
+    m.material = Array.isArray(m.material) ? list : list[0];
+    for (const mt of list) {
+      const sm = mt as THREE.MeshStandardMaterial;
+      if (mats.includes(sm)) continue;
+      if (look.type === 'kay' && look.color !== undefined) sm.color.multiply(new THREE.Color(look.color));
+      mats.push(sm);
     }
   });
+  if (look.type === 'kay' && look.color !== undefined) tint.add(new THREE.Color(look.color).multiplyScalar(0.12));
 
   // 체력바 (피격 후에만 보임)
   const bar = new THREE.Group();
-  bar.position.y = look.height * (elite ? 1.25 : 1) + 0.35;
+  bar.position.y = c.height + 0.35;
   const bg = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 0.13), new THREE.MeshBasicMaterial({ color: 0x14110f, depthTest: false, transparent: true, opacity: 0.85 }));
   const fillGeo = new THREE.PlaneGeometry(1.06, 0.09); fillGeo.translate(0.53, 0, 0);
   const fill = new THREE.Mesh(fillGeo, new THREE.MeshBasicMaterial({ color: elite ? 0xffc14a : 0xd8352a, depthTest: false, transparent: true }));
@@ -135,5 +193,6 @@ export function makeMonster(kind: MonsterKind, elite: boolean): Rig {
   bg.renderOrder = 10; fill.renderOrder = 11;
   bar.add(bg, fill); bar.visible = false;
   c.holder.add(bar);
-  return { root: c.holder, anim, mats, bar, barFill: fill, tint, windup: 0, deadT: 0, head: c.model.getObjectByName('head') };
+  return { root: c.holder, body: c.model, anim: c.anim, mats, bar, barFill: fill, tint, windup: 0, deadT: 0, type: look.type, lunge: 0, flinch: 0,
+    head: look.type === 'kay' ? c.model.getObjectByName('head') : undefined };
 }

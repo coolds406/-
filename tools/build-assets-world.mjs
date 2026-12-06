@@ -1,6 +1,6 @@
 // 사람 캐릭터(Quaternius Universal), 마을 건물(Quaternius Medieval Village MegaKit),
 // 숲 소품(Kenney Nature Kit)을 게임용으로 가볍게 변환한다. 모두 CC0.
-// 사용법: node tools/build-assets-world.mjs <moorfall-assets 폴더> <village 폴더> <kaykit 폴더>
+// 사용법: node tools/build-assets-world.mjs <moorfall-assets 폴더> <village 폴더> <kaykit 폴더> [Fox.glb]
 import { NodeIO, Document } from '@gltf-transform/core';
 import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
 import { prune, dedup, resample, textureCompress, mergeDocuments, unpartition, weld, simplify } from '@gltf-transform/functions';
@@ -9,7 +9,7 @@ import sharp from 'sharp';
 import fs from 'node:fs';
 import path from 'node:path';
 
-const [MOOR, VIL, KAY] = process.argv.slice(2).map((p) => path.resolve(p));
+const [MOOR, VIL, KAY, FOX] = process.argv.slice(2).map((p) => path.resolve(p));
 const OUT = path.resolve('public/models');
 fs.mkdirSync(OUT, { recursive: true });
 const io = new NodeIO().registerExtensions(ALL_EXTENSIONS);
@@ -50,9 +50,11 @@ for (const [name, src] of Object.entries(people)) {
 // ───── 애니메이션 묶음 (뼈대만, 필요한 동작만) ─────
 const CLIPS = {
   UAL1: ['Idle_Loop', 'Jog_Fwd_Loop', 'Walk_Loop', 'Sword_Idle', 'Sword_Attack', 'Spell_Simple_Shoot', 'Spell_Simple_Enter', 'Punch_Jab',
-    'Punch_Cross', 'Pistol_Shoot', 'Pistol_Idle_Loop', 'Roll', 'Hit_Chest', 'Death01', 'Idle_Talking_Loop', 'Interact', 'Fixing_Kneeling', 'Sitting_Idle_Loop'],
+    'Punch_Cross', 'Pistol_Shoot', 'Pistol_Idle_Loop', 'Roll', 'Hit_Chest', 'Death01', 'Idle_Talking_Loop', 'Interact', 'Fixing_Kneeling', 'Sitting_Idle_Loop',
+    'Sprint_Loop', 'Hit_Head', 'Spell_Simple_Idle_Loop', 'Pistol_Aim_Neutral', 'Walk_Formal_Loop', 'Crouch_Idle_Loop'],
   UAL2: ['Sword_Regular_A', 'Sword_Regular_B', 'Sword_Regular_C', 'Sword_Regular_Combo', 'Shield_Dash_RM', 'Idle_Rail_Call', 'OverhandThrow',
-    'NinjaJump_Land', 'Idle_FoldArms_Loop', 'Idle_Lantern_Loop', 'Idle_Shield_Loop', 'Consume', 'Yes'],
+    'NinjaJump_Land', 'Idle_FoldArms_Loop', 'Idle_Lantern_Loop', 'Idle_Shield_Loop', 'Consume', 'Yes',
+    'Sword_Regular_A_Rec', 'Sword_Regular_B_Rec', 'Sword_Block', 'Sword_Dash_RM', 'Melee_Hook', 'Hit_Knockback', 'Idle_Shield_Break', 'Zombie_Scratch'],
 };
 const animDocs = [];
 for (const [file, keep] of Object.entries(CLIPS)) {
@@ -132,6 +134,19 @@ const WEAPONS = [['claymore', `${MOOR}/weapons/Claymore.glb`], ['dagger', `${MOO
   ['arrow', `${MOOR}/weapons/Arrow.glb`],
   ['staff', `${KAY}/kaykit-character-pack-adventures-1.0/addons/kaykit_character_pack_adventures/Assets/gltf/staff.gltf`]];
 await pack('weapons', WEAPONS, { tex: 256 });
+
+// ───── 늑대: Khronos glTF 샘플 Fox (모델 CC0 PixelMannen, 리깅·동작 CC-BY 4.0 tomkranis, 변환 CC-BY 4.0 @AsoboStudio·@scurest) ─────
+// 텍스처를 회색으로 바꿔 두고, 게임에서 색을 곱해 회색늑대·우두머리·서리늑대로 쓴다
+if (FOX) {
+  const doc = await io.read(FOX);
+  for (const t of doc.getRoot().listTextures()) {
+    const img = await sharp(Buffer.from(t.getImage())).modulate({ saturation: 0.08, brightness: 1.15 }).linear(1.1, -8).resize(512, 512).webp({ quality: 82 }).toBuffer();
+    t.setImage(new Uint8Array(img)).setMimeType('image/webp');
+  }
+  dropExtraMaps(doc);
+  await doc.transform(prune(), dedup(), resample({ tolerance: 5e-4 }));
+  console.log('wolf', ((await write('wolf', doc)) / 1e3).toFixed(0), 'KB');
+}
 
 // .glb 를 base64 .json 으로 (호스팅이 .glb 를 제공하지 않음)
 for (const f of fs.readdirSync(OUT).filter((f) => f.endsWith('.glb'))) {

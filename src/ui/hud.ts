@@ -5,7 +5,8 @@ import { RARITY_COLOR } from '../core/loot';
 import type { Scene3D } from '../render/scene';
 import { SLOT_COUNT } from '../core/game';
 import { iconUrl } from '../data/classes';
-import { BOSS_HOME, BOUNDS, BUILDINGS, GATE, NPCS, pathX, TOWN, WAYPOINTS, zoneAt } from '../core/world';
+import { BANDIT_CAMP, BOSSES, BUILDINGS, CAMP, inRect, LAKE, mapOf, npcVisible, NPCS, PASSES, WAYPOINTS, zoneAt, type GameMap } from '../core/world';
+import { KIND_NAME, questById } from '../core/quests';
 
 const $ = (id: string) => document.getElementById(id)!;
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -17,7 +18,9 @@ interface Num { el: HTMLElement; pos: { x: number; z: number }; t: number; y: nu
 export class Hud {
   private nums: Num[] = [];
   private toastT = 0;
-  private mapBg: HTMLCanvasElement | null = null;
+  private mapBg = new Map<string, HTMLCanvasElement>();
+  private map: GameMap | null = null;
+  private trackKey = '';
   private mapT = 0;
   private zoneId = '';
 
@@ -99,7 +102,7 @@ export class Hud {
       tag.innerHTML = `${z.name} · <b>${z.safe ? '안전 지대' : `Lv.${z.lv[0]}${z.lv[1] !== z.lv[0] ? `~${z.lv[1]}` : ''}`}</b>`;
     }
     this.mapT -= dt;
-    if (this.mapT <= 0) { this.mapT = 0.1; this.drawMap(g); }
+    if (this.mapT <= 0) { this.mapT = 0.1; this.drawMap(g); this.drawTracker(g); }
 
     // 피해 숫자
     this.nums = this.nums.filter((n) => {
@@ -119,6 +122,7 @@ export class Hud {
     if (e.type === 'levelup') this.toast(`레벨 업! Lv.${e.level} · 스킬 포인트 +1`);
     if (e.type === 'learn') this.learnToast(e.skill.id, e.skill.name, e.skill.type === 'passive');
     if (e.type === 'toast') this.toast(e.text);
+    if (e.type === 'quest') this.questBanner(e.kind, e.title, e.text, e.state);
     if (e.type === 'zone') this.toast(e.safe ? `${e.name} · 안전 지대` : `${e.name} · 권장 Lv.${e.lv[0]}${e.lv[1] !== e.lv[0] ? `~${e.lv[1]}` : ''}`);
     if (e.type === 'loot') {
       const d = document.createElement('div');
@@ -154,51 +158,89 @@ export class Hud {
     this.toastT = 2.2;
   }
 
-  // ───── 미니맵 ─────
-  private mapXY(x: number, z: number, c: HTMLCanvasElement) {
-    return [((x - BOUNDS.minX) / (BOUNDS.maxX - BOUNDS.minX)) * c.width, ((z - BOUNDS.minZ) / (BOUNDS.maxZ - BOUNDS.minZ)) * c.height];
+  // ───── 퀘스트 알림 · 추적창 ─────
+  private questBanner(kind: 'main' | 'sub' | 'hidden', title: string, text: string, state: 'start' | 'step' | 'done') {
+    const d = document.createElement('div');
+    d.className = `qbanner ${kind} ${state}`;
+    d.innerHTML = `<small>${KIND_NAME[kind]} 퀘스트 · ${state === 'start' ? '시작' : state === 'done' ? '완료' : '진행'}</small><b>${esc(title)}</b><span>${esc(text)}</span>`;
+    $('hud').appendChild(d);
+    this.trackKey = '';
+    setTimeout(() => d.remove(), state === 'done' ? 4200 : 3200);
   }
 
-  private drawBg(c: HTMLCanvasElement) {
+  private drawTracker(g: Game) {
+    const list = [...g.quests].sort((a, b) => (a.id === g.tracked ? -1 : b.id === g.tracked ? 1 : 0)).slice(0, 3);
+    const rows = list.map((q) => {
+      const d = questById(q.id)!, st = d.steps[q.step], gl = st.goal;
+      const cnt = gl.t === 'kill' || gl.t === 'collect' || gl.t === 'gather' ? ` <i>${Math.min(q.n, gl.n)}/${gl.n}</i>` : '';
+      return `<div class="qt ${d.kind}${q.id === g.tracked ? ' on' : ''}" data-q="${q.id}"><b>${KIND_NAME[d.kind]} · ${esc(d.title)}</b><span>${esc(st.text)}${cnt}</span></div>`;
+    }).join('');
+    const key = rows;
+    if (key === this.trackKey) return;
+    this.trackKey = key;
+    $('qTrack').innerHTML = rows;
+  }
+
+  // ───── 미니맵 (지금 있는 지방) ─────
+  private mapXY(x: number, z: number, c: HTMLCanvasElement) {
+    const B = (this.map ?? mapOf({ x: 0, z: 0 })).bounds;
+    return [((x - B.minX) / (B.maxX - B.minX)) * c.width, ((z - B.minZ) / (B.maxZ - B.minZ)) * c.height];
+  }
+
+  private drawBg(c: HTMLCanvasElement, M: GameMap) {
     const bg = document.createElement('canvas');
     bg.width = c.width; bg.height = c.height;
-    const x = bg.getContext('2d')!;
+    const x = bg.getContext('2d')!, B = M.bounds, T = M.town.rect;
     const band = (z0: number, z1: number, col: string) => { const [, a] = this.mapXY(0, z0, bg), [, b] = this.mapXY(0, z1, bg); x.fillStyle = col; x.fillRect(0, a, bg.width, b - a); };
-    band(BOUNDS.minZ, -72, '#2a2230'); band(-72, -22, '#3a3632'); band(-22, BOUNDS.maxZ, '#2c3a22');
+    const rect = (r: { minX: number; maxX: number; minZ: number; maxZ: number }, col: string) => { const [a, b] = this.mapXY(r.minX, r.minZ, bg), [a2, b2] = this.mapXY(r.maxX, r.maxZ, bg); x.fillStyle = col; x.fillRect(a, b, a2 - a, b2 - b); };
+    if (M.snow) { band(B.minZ, -30, '#4a5466'); band(-30, B.maxZ, '#8a96a8'); rect(LAKE, '#7aa8c8'); }
+    else { band(B.minZ, -72, '#2a2230'); band(-72, -22, '#3a3632'); band(-22, B.maxZ, '#2c3a22'); rect(CAMP, '#5a5030'); rect(BANDIT_CAMP, '#4a3024'); }
     // 길
-    x.strokeStyle = '#7a6040'; x.lineWidth = 3; x.beginPath();
-    for (let z = BOUNDS.minZ + 4; z <= TOWN.minZ; z += 2) { const [px, py] = this.mapXY(pathX(z), z, bg); z === BOUNDS.minZ + 4 ? x.moveTo(px, py) : x.lineTo(px, py); }
+    x.strokeStyle = M.snow ? '#b8b0a0' : '#7a6040'; x.lineWidth = 3; x.beginPath();
+    for (let z = B.minZ + 4; z <= T.minZ; z += 2) { const [px, py] = this.mapXY(M.pathX(z), z, bg); z === B.minZ + 4 ? x.moveTo(px, py) : x.lineTo(px, py); }
     x.stroke();
+    for (const r of M.roads) rect(r, M.snow ? '#b8b0a0' : '#7a6040');
     // 마을
-    const [tx, ty] = this.mapXY(TOWN.minX, TOWN.minZ, bg), [tx2, ty2] = this.mapXY(TOWN.maxX, TOWN.maxZ, bg);
-    x.fillStyle = '#4c5a34'; x.fillRect(tx, ty, tx2 - tx, ty2 - ty);
+    const [tx, ty] = this.mapXY(T.minX, T.minZ, bg), [tx2, ty2] = this.mapXY(T.maxX, T.maxZ, bg);
+    x.fillStyle = M.snow ? '#a8b0bc' : '#4c5a34'; x.fillRect(tx, ty, tx2 - tx, ty2 - ty);
     x.strokeStyle = '#c8a060'; x.lineWidth = 1.5; x.strokeRect(tx, ty, tx2 - tx, ty2 - ty);
-    const [gx, gy] = this.mapXY(GATE.x - GATE.half, GATE.z, bg), [gx2] = this.mapXY(GATE.x + GATE.half, GATE.z, bg);
-    x.fillStyle = '#4c5a34'; x.fillRect(gx, gy - 2, gx2 - gx, 4);
     x.fillStyle = '#8a6a4a';
-    for (const b of BUILDINGS) { const [a1, b1] = this.mapXY(b.x - b.w, b.z - b.d, bg), [a2, b2] = this.mapXY(b.x + b.w, b.z + b.d, bg); x.fillRect(a1, b1, a2 - a1, b2 - b1); }
-    // 웨이포인트
-    for (const w of WAYPOINTS) { const [a, b] = this.mapXY(w.pos.x, w.pos.z, bg); x.fillStyle = '#7ab8ff'; x.fillRect(a - 2.5, b - 2.5, 5, 5); }
-    // 보스 무덤
-    const [bx, by] = this.mapXY(BOSS_HOME.x, BOSS_HOME.z, bg);
-    x.fillStyle = '#c8302a'; x.font = 'bold 12px sans-serif'; x.textAlign = 'center'; x.fillText('☠', bx, by + 4);
+    for (const b of BUILDINGS) { if (!inRect(b, T)) continue; const [a1, b1] = this.mapXY(b.x - b.w, b.z - b.d, bg), [a2, b2] = this.mapXY(b.x + b.w, b.z + b.d, bg); x.fillRect(a1, b1, a2 - a1, b2 - b1); }
+    // 웨이포인트 · 고갯길 · 보스
+    for (const w of WAYPOINTS) { if (w.map !== M.id) continue; const [a, b] = this.mapXY(w.pos.x, w.pos.z, bg); x.fillStyle = '#7ab8ff'; x.fillRect(a - 2.5, b - 2.5, 5, 5); }
+    x.font = 'bold 12px sans-serif'; x.textAlign = 'center';
+    for (const ps of PASSES) { if (mapOf(ps.sign) !== M) continue; const [a, b] = this.mapXY(ps.sign.x, ps.sign.z, bg); x.fillStyle = '#cfe8ff'; x.fillText('⛰', a, b + 4); }
+    for (const bs of BOSSES) { if (mapOf(bs.home) !== M) continue; const [a, b] = this.mapXY(bs.home.x, bs.home.z, bg); x.fillStyle = '#c8302a'; x.fillText('☠', a, b + 4); }
     return bg;
   }
 
   private drawMap(g: Game) {
     const c = $('minimap') as HTMLCanvasElement;
-    if (!this.mapBg) this.mapBg = this.drawBg(c);
+    const M = mapOf(g.player.pos);
+    this.map = M;
+    if (!this.mapBg.has(M.id)) this.mapBg.set(M.id, this.drawBg(c, M));
     const x = c.getContext('2d')!;
     x.clearRect(0, 0, c.width, c.height);
-    x.drawImage(this.mapBg, 0, 0);
-    x.fillStyle = '#ffd24a';
-    for (const n of NPCS) { const [a, b] = this.mapXY(n.pos.x, n.pos.z, c); x.fillRect(a - 1, b - 1, 2.5, 2.5); }
+    x.drawImage(this.mapBg.get(M.id)!, 0, 0);
+    const here = (p: { x: number }) => (p.x > 200) === (M.id === 'frost');
+    for (const n of NPCS) {
+      if (!here(n.pos) || !npcVisible(n, g.flags)) continue;
+      const mk = g.npcMark(n.id), [a, b] = this.mapXY(n.pos.x, n.pos.z, c);
+      if (mk) { x.fillStyle = mk === '?' ? '#7af0ff' : '#ffd700'; x.font = 'bold 11px sans-serif'; x.textAlign = 'center'; x.fillText(mk, a, b + 4); }
+      else { x.fillStyle = '#ffd24a'; x.fillRect(a - 1, b - 1, 2.5, 2.5); }
+    }
+    // 퀘스트 목표
+    for (const t of g.questTargets()) {
+      if (!here(t.pos) || NPCS.some((n) => n.pos === t.pos)) continue;
+      const [a, b] = this.mapXY(t.pos.x, t.pos.z, c);
+      x.strokeStyle = '#ffd860'; x.lineWidth = 1.5; x.beginPath(); x.arc(a, b, t.id === g.tracked ? 4 : 2.6, 0, Math.PI * 2); x.stroke();
+    }
     for (const m of g.monsters) {
       const [a, b] = this.mapXY(m.pos.x, m.pos.z, c);
       x.fillStyle = m.boss ? '#ff3b2f' : m.elite ? '#ffc14a' : '#e0584e';
       x.beginPath(); x.arc(a, b, m.boss ? 3.5 : 1.6, 0, Math.PI * 2); x.fill();
     }
-    if (g.portal) { const [a, b] = this.mapXY(g.portal.field.x, g.portal.field.z, c); x.fillStyle = '#4aa0ff'; x.beginPath(); x.arc(a, b, 3, 0, Math.PI * 2); x.fill(); }
+    if (g.portal) for (const pt of [g.portal.field, g.portal.town]) { if (!here(pt)) continue; const [a, b] = this.mapXY(pt.x, pt.z, c); x.fillStyle = '#4aa0ff'; x.beginPath(); x.arc(a, b, 3, 0, Math.PI * 2); x.fill(); }
     const p = g.player, [px, py] = this.mapXY(p.pos.x, p.pos.z, c);
     x.save(); x.translate(px, py); x.rotate(-p.facing + Math.PI);
     x.fillStyle = '#fff'; x.strokeStyle = '#000'; x.lineWidth = 1;

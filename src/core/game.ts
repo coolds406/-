@@ -2,7 +2,8 @@ import type { ClassDef, Drop, GameEvent, Input, Item, Listing, Monster, MonsterK
 import { MONSTERS } from '../data/monsters';
 import { angleDiff, angleOf, dist, fromAngle, norm, sub } from './vec';
 import { rand } from './rng';
-import { BOSS_HOME, BOUNDS, inTown, levelAt, makeProps, NPCS, resolve, SPAWN_POINT, TOWN_PORTAL, WAYPOINTS, zoneAt, type NpcDef, type Prop, type Waypoint } from './world';
+import { BOSSES, inRect, inSafe, inTown, levelAt, makeProps, mapOf, npcVisible, NPCS, PASSES, resolve, SPAWN_POINT, WAYPOINTS, zoneAt, type BossDef, type NpcDef, type Prop, type Waypoint } from './world';
+import { QUESTS, questById, type ChoiceOpt, type QuestDef } from './quests';
 import { MAX_RANK, rankMult } from '../data/classes';
 import { buyPrice, enhanceCost, ENH_RATE, itemName, itemScore, itemSize, makeItem, MAX_PLUS, rollRarity, RARITY_NAME, sellPrice, eff } from './loot';
 import type { SaveData } from './save';
@@ -10,7 +11,6 @@ import type { SaveData } from './save';
 export const xpToNext = (lvl: number) => Math.round(40 * Math.pow(lvl, 1.6));
 export const BAG_W = 10, BAG_H = 6;
 export const SLOT_COUNT = 6;
-const BOSS_RESPAWN = 150; // 보스를 쓰러뜨린 뒤 다시 나타나기까지(초)
 export const potionPrice = (lvl: number) => 12 + lvl * 3;
 
 export class Game {
@@ -23,7 +23,13 @@ export class Game {
   auto = false;
   time = 0;
   bossCounter = 0;
-  bossCd = 0;
+  bossCd: Record<string, number> = {}; // 보스별 다시 나타나기까지 남은 시간
+  // 퀘스트: 진행 중 · 끝낸 것 · 세계 상태 플래그
+  quests: { id: string; step: number; n: number; got: number[] }[] = [];
+  done = new Set<string>();
+  flags = new Set<string>();
+  tracked: string | null = null;
+  private passMsgT = 0;
   zone = '';
   shopStock: Item[] = [];
   market: Listing[] = [];
@@ -42,13 +48,20 @@ export class Game {
       gold: save?.gold ?? 0, potions: save?.potions ?? 5, potionCd: 0, cds: {}, attackTimer: 0, actionLock: 0, swing: 0,
       guard: 0, stealth: 0, dash: null, equip: save?.equip ?? {}, bag: [], kills: save?.kills ?? 0, dead: false,
       ranks: { ...(save?.ranks ?? {}) }, slots: save?.slots ?? Array(SLOT_COUNT).fill(null), skillPoints: save?.skillPoints ?? Math.max(0, (save?.level ?? 1) - 1),
-      rage: 0, barrier: 0, bonus: {}, whirl: null,
+      rage: 0, barrier: 0, bonus: {}, whirl: null, vel: { x: 0, z: 0 },
     };
     while (this.player.slots.length < SLOT_COUNT) this.player.slots.push(null);
     for (const it of save?.bag ?? []) this.toBag(it, it.gx, it.gy);
     for (const w of save?.waypoints ?? []) this.waypoints.add(w);
     this.learnUpTo(true);
+    this.autoStart();
     this.bossCounter = save?.bossCounter ?? 0;
+    if (save?.quests) {
+      this.quests = save.quests.active.filter((q) => questById(q.id));
+      save.quests.done.forEach((d) => this.done.add(d));
+      save.quests.flags.forEach((f) => this.flags.add(f));
+      this.tracked = save.quests.tracked ?? null;
+    }
     this.market = save?.listings ?? [];
     this.recalc(true);
   }
@@ -69,6 +82,7 @@ export class Game {
       if (r > 0) for (const [k, v] of Object.entries(s.passive ?? {})) b[k] = (b[k] ?? 0) + v * r;
     }
     p.bonus = b;
+    if (this.flags?.has('shrineBlessing')) { b.hpPct = (b.hpPct ?? 0) + 0.05; b.atkPct = (b.atkPct ?? 0) + 0.05; }
     p.maxHp = Math.round(p.maxHp * (1 + (b.hpPct ?? 0)));
     p.maxMp = Math.round(p.maxMp * (1 + (b.mpPct ?? 0)));
     p.atk = Math.round(p.atk * (1 + (b.atkPct ?? 0)));
@@ -133,7 +147,7 @@ export class Game {
 
   teleport(to: Vec) {
     const p = this.player;
-    p.pos = { ...to }; p.dash = null; p.whirl = null;
+    p.pos = { ...to }; p.dash = null; p.whirl = null; p.vel = { x: 0, z: 0 };
     this.monsters = this.monsters.filter((m) => m.boss);
     this.projectiles = []; this.pending = [];
     this.events.push({ type: 'teleport' }, { type: 'fx', fx: 'teleport', pos: { ...to }, radius: 2, color: 0x7ab8ff });
@@ -149,10 +163,10 @@ export class Game {
   openPortal(): string {
     const p = this.player;
     if (p.dead) return '';
-    if (inTown(p.pos)) return '마을 안에서는 포탈을 열 수 없습니다.';
+    if (inSafe(p.pos)) return '안전 지대에서는 포탈을 열 수 없습니다.';
     const at = { x: p.pos.x + Math.sin(p.facing) * 1.8, z: p.pos.z + Math.cos(p.facing) * 1.8 };
     resolve(at, 0.8, this.props);
-    this.portal = { field: at, town: { ...TOWN_PORTAL } };
+    this.portal = { field: at, town: { ...mapOf(p.pos).town.portal } };
     this.events.push({ type: 'fx', fx: 'portal', pos: { ...at }, radius: 1.2, color: 0x4aa0ff });
     return '';
   }
@@ -163,6 +177,17 @@ export class Game {
     for (const w of WAYPOINTS) if (!this.waypoints.has(w.id) && dist(w.pos, p.pos) < 3) {
       this.waypoints.add(w.id);
       this.events.push({ type: 'toast', text: `웨이포인트 활성화: ${w.name}` }, { type: 'fx', fx: 'teleport', pos: { ...w.pos }, radius: 2, color: 0x7ab8ff });
+    }
+    // 고갯길: 두 지방을 잇는다
+    this.passMsgT -= 1 / 60;
+    for (const ps of PASSES) if (inRect(p.pos, ps.rect)) {
+      if (ps.flag && !this.flags.has(ps.flag)) {
+        if (this.passMsgT <= 0) { this.passMsgT = 4; this.events.push({ type: 'toast', text: ps.blocked ?? '길이 막혀 있습니다.' }); }
+      } else {
+        this.teleport(ps.to);
+        this.events.push({ type: 'toast', text: `${mapOf(ps.to).name}에 들어섰습니다` });
+        return;
+      }
     }
     if (!pt) return;
     if (dist(p.pos, pt.field) < 1.1) this.teleport({ x: pt.town.x, z: pt.town.z + 2.4 });
@@ -181,6 +206,7 @@ export class Game {
     this.updateMarket(dt);
     this.updatePending(dt);
     this.updatePortals();
+    if (!p.dead) this.updateQuestsWorld();
     const z = zoneAt(p.pos);
     if (z.id !== this.zone) {
       if (this.zone) this.events.push({ type: 'zone', name: z.name, lv: z.lv, safe: !!z.safe });
@@ -193,7 +219,7 @@ export class Game {
   // 가까운 NPC (대화 가능 거리)
   nearNpc(): NpcDef | null {
     let best: NpcDef | null = null, bd = 3;
-    for (const n of NPCS) { const d = dist(n.pos, this.player.pos); if (d < bd) { bd = d; best = n; } }
+    for (const n of NPCS) { if (!npcVisible(n, this.flags)) continue; const d = dist(n.pos, this.player.pos); if (d < bd) { bd = d; best = n; } }
     return best;
   }
 
@@ -209,16 +235,26 @@ export class Game {
     p.mp = Math.min(p.maxMp, p.mp + (2 + p.maxMp * 0.015) * (1 + (p.bonus.mpRegenPct ?? 0)) * dt);
     p.hp = Math.min(p.maxHp, p.hp + p.maxHp * 0.004 * dt);
 
-    if (p.dash) { this.updateDash(dt); return; }
+    if (p.dash) { this.updateDash(dt); p.vel = p.dash ? { x: p.dash.dir.x * p.dash.speed, z: p.dash.dir.z * p.dash.speed } : { x: 0, z: 0 }; return; }
     if (p.whirl) this.updateWhirl(dt);
 
+    // 사람처럼: 순간적으로 최고 속도가 되지 않고 가속·감속한다
     const m = input.move, ml = Math.hypot(m.x, m.z);
+    let want = { x: 0, z: 0 };
     if (ml > 0.05) {
       const sp = p.speed * (p.whirl ? 0.75 : p.actionLock > 0 ? 0.35 : 1) * Math.min(1, ml);
-      p.pos.x += (m.x / ml) * sp * dt;
-      p.pos.z += (m.z / ml) * sp * dt;
+      want = { x: (m.x / ml) * sp, z: (m.z / ml) * sp };
       if (p.actionLock <= 0) p.facing = angleOf(m);
+    }
+    const dx = want.x - p.vel.x, dz = want.z - p.vel.z, dl = Math.hypot(dx, dz);
+    const acc = (ml > 0.05 ? 26 : 34) * dt;
+    if (dl <= acc) p.vel = want; else { p.vel.x += (dx / dl) * acc; p.vel.z += (dz / dl) * acc; }
+    if (Math.hypot(p.vel.x, p.vel.z) > 0.01) {
+      const bx = p.pos.x, bz = p.pos.z;
+      p.pos.x += p.vel.x * dt; p.pos.z += p.vel.z * dt;
       resolve(p.pos, p.radius, this.props);
+      // 벽에 막히면 그 방향 속도는 사라진다
+      if (dt > 0) { p.vel.x = (p.pos.x - bx) / dt; p.vel.z = (p.pos.z - bz) / dt; }
     }
 
     if (input.potion && p.potions > 0 && p.potionCd <= 0 && p.hp < p.maxHp) {
@@ -522,10 +558,10 @@ export class Game {
 
   revive() {
     const p = this.player;
-    p.dead = false; p.pos = { ...SPAWN_POINT }; p.whirl = null; p.barrier = 0; p.rage = 0;
+    p.dead = false; p.pos = { ...(mapOf(p.pos).town.spawn ?? SPAWN_POINT) }; p.whirl = null; p.barrier = 0; p.rage = 0; p.vel = { x: 0, z: 0 };
     this.pending = [];
     this.monsters = this.monsters.filter((m) => m.boss);
-    this.monsters.forEach((m) => { m.pos = { ...BOSS_HOME }; m.hp = m.maxHp; });
+    this.monsters.forEach((m) => { m.pos = { ...m.home! }; m.hp = m.maxHp; });
     this.projectiles = [];
     this.recalc(true);
   }
@@ -535,13 +571,17 @@ export class Game {
     this.monsters = this.monsters.filter((x) => x !== m);
     this.events.push({ type: 'death', id: m.id, pos: { ...m.pos }, boss: m.boss });
     p.kills++;
-    if (m.boss) { this.bossCd = BOSS_RESPAWN; this.events.push({ type: 'toast', text: `${m.name} 처치!` }); }
+    if (m.boss && m.bossId) {
+      this.bossCd[m.bossId] = BOSSES.find((b) => b.id === m.bossId)?.respawn ?? 150;
+      this.events.push({ type: 'toast', text: `${m.name} 처치!` });
+    }
     this.bossCounter++;
     this.gainXp(m.xp);
     this.rollDrops(m);
+    this.questKill(m);
   }
 
-  private gainXp(x: number) {
+  gainXp(x: number) {
     const p = this.player;
     p.xp += x;
     while (p.xp >= xpToNext(p.level)) {
@@ -784,39 +824,191 @@ export class Game {
     p.hp = p.maxHp; p.mp = p.maxMp;
   }
 
+  // ───────── 퀘스트 ─────────
+  qstate(id: string) { return this.quests.find((q) => q.id === id) ?? null; }
+  private reqOk(d: QuestDef) {
+    const p = this.player;
+    if (d.level && p.level < d.level) return false;
+    if (d.req?.some((r) => (r.startsWith('q:') ? !this.done.has(r.slice(2)) : !this.flags.has(r)))) return false;
+    if (d.not?.some((f) => this.flags.has(f))) return false;
+    return true;
+  }
+  // 이 NPC가 줄 수 있는 퀘스트 · 이 NPC와 이야기해야 끝나는 단계
+  npcQuests(npcId: string) {
+    const offers = QUESTS.filter((d) => d.giver === npcId && !this.done.has(d.id) && !this.qstate(d.id) && this.reqOk(d));
+    const talks: { d: QuestDef; opts?: ChoiceOpt[] }[] = [];
+    for (const q of this.quests) {
+      const d = questById(q.id)!, g = d.steps[q.step]?.goal;
+      if (!g) continue;
+      if (g.t === 'talk' && g.npc === npcId) talks.push({ d });
+      if (g.t === 'choice') { const o = g.options.filter((x) => x.npc === npcId); if (o.length) talks.push({ d, opts: o }); }
+    }
+    // 레벨이 모자라 아직 못 받는 퀘스트 (안내용)
+    const later = QUESTS.filter((d) => d.giver === npcId && !this.done.has(d.id) && !this.qstate(d.id) && !this.reqOk(d) && d.level && this.player.level < d.level
+      && !d.req?.some((r) => (r.startsWith('q:') ? !this.done.has(r.slice(2)) : !this.flags.has(r))));
+    return { offers, talks, later };
+  }
+  npcMark(npcId: string): '!' | '?' | '' {
+    const q = this.npcQuests(npcId);
+    return q.talks.length ? '?' : q.offers.length ? '!' : '';
+  }
+  acceptQuest(id: string) {
+    const d = questById(id);
+    if (!d || this.qstate(id) || this.done.has(id)) return;
+    this.quests.push({ id, step: 0, n: 0, got: [] });
+    if (!this.tracked || d.kind === 'main') this.tracked = id;
+    this.events.push({ type: 'quest', kind: d.kind, title: d.title, text: d.kind === 'hidden' ? '히든 퀘스트 발견!' : '새 퀘스트', state: 'start' });
+  }
+  // 대화 단계 마치기 → 들을 말을 돌려준다
+  talkStep(id: string): string[] {
+    const q = this.qstate(id), d = questById(id);
+    if (!q || !d) return [];
+    const say = d.steps[q.step].say ?? [];
+    this.advance(q.id);
+    return say;
+  }
+  choose(id: string, opt: ChoiceOpt): { ok: boolean; say: string[] } {
+    const q = this.qstate(id);
+    if (!q) return { ok: false, say: [] };
+    if (opt.cost && this.player.gold < opt.cost) return { ok: false, say: ['골드가 부족합니다.'] };
+    if (opt.cost) this.player.gold -= opt.cost;
+    opt.flags.forEach((f) => this.flags.add(f));
+    this.advance(id);
+    return { ok: true, say: opt.say };
+  }
+  private advance(id: string) {
+    const q = this.qstate(id), d = questById(id);
+    if (!q || !d) return;
+    const st = d.steps[q.step];
+    if (st.say && st.goal.t !== 'talk' && st.goal.t !== 'choice') this.events.push({ type: 'toast', text: st.say.join(' ') });
+    q.step++; q.n = 0; q.got = [];
+    if (q.step < d.steps.length) {
+      this.events.push({ type: 'quest', kind: d.kind, title: d.title, text: d.steps[q.step].text, state: 'step' });
+      return;
+    }
+    // 완료: 보상
+    this.quests = this.quests.filter((x) => x !== q);
+    this.done.add(id);
+    const r = d.reward, p = this.player;
+    p.gold += r.gold;
+    if (r.potions) p.potions = Math.min(30, p.potions + r.potions);
+    r.flags?.forEach((f) => this.flags.add(f));
+    if (r.item) this.takeItem(makeItem(p.cls.id, p.level + 1, r.item));
+    this.events.push({ type: 'quest', kind: d.kind, title: d.title, text: `완료! 경험치 ${r.xp.toLocaleString()} · 골드 ${r.gold}${r.note ? ` · ${r.note}` : ''}`, state: 'done' });
+    if (this.tracked === id) this.tracked = this.quests[0]?.id ?? null;
+    this.gainXp(r.xp);
+    this.recalc();
+    this.autoStart();
+  }
+  private autoStart() {
+    for (const d of QUESTS) if (d.auto && !this.done.has(d.id) && !this.qstate(d.id) && this.reqOk(d)) this.acceptQuest(d.id);
+  }
+  private progress(q: { id: string; n: number }, d: QuestDef, need: number, item?: string) {
+    q.n++;
+    if (item) this.events.push({ type: 'loot', text: `${item} (${Math.min(q.n, need)}/${need})` });
+    if (q.n >= need) this.advance(q.id);
+  }
+  private questKill(m: Monster) {
+    for (const q of [...this.quests]) {
+      const d = questById(q.id)!, g = d.steps[q.step]?.goal;
+      if (!g) continue;
+      if (g.t === 'kill' && g.kinds.includes(m.kind) && (!g.zone || zoneAt(m.pos).id === g.zone)) this.progress(q, d, g.n);
+      else if (g.t === 'collect' && g.from.includes(m.kind) && Math.random() < g.chance) this.progress(q, d, g.n, g.item);
+      else if (g.t === 'boss' && m.bossId === g.boss) this.advance(q.id);
+    }
+    // 히든: 떨어뜨린 물건으로 시작
+    for (const d of QUESTS) {
+      const dr = d.find?.drop;
+      if (dr && dr.from.includes(m.kind) && !this.done.has(d.id) && !this.qstate(d.id) && this.reqOk(d) && Math.random() < dr.chance) {
+        this.acceptQuest(d.id);
+        this.events.push({ type: 'toast', text: d.offer.join(' ') });
+      }
+    }
+  }
+  // 도착 · 채집 · 히든 발견 (매 프레임)
+  private updateQuestsWorld() {
+    const p = this.player;
+    for (const q of [...this.quests]) {
+      const d = questById(q.id)!, g = d.steps[q.step]?.goal;
+      if (g?.t === 'reach' && dist(p.pos, g.pos) < g.r) this.advance(q.id);
+      if (g?.t === 'gather') g.nodes.forEach((n, i) => {
+        if (q.got.includes(i) || dist(p.pos, n) > 1.6 || this.qstate(q.id) !== q || q.step >= d.steps.length) return;
+        q.got.push(i);
+        this.events.push({ type: 'fx', fx: 'heal', pos: { ...n }, radius: 1, color: 0xffd860 });
+        this.progress(q, d, g.n, g.item);
+      });
+    }
+    for (const d of QUESTS) {
+      const f = d.find?.reach;
+      if (f && dist(p.pos, f.pos) < f.r && !this.done.has(d.id) && !this.qstate(d.id) && this.reqOk(d)) {
+        this.acceptQuest(d.id);
+        this.events.push({ type: 'toast', text: d.offer.join(' ') });
+      }
+    }
+  }
+  // 지도·화면 표시용: 추적 중인 퀘스트의 목표 위치들
+  questTargets(): { pos: Vec; label: string; id: string }[] {
+    const out: { pos: Vec; label: string; id: string }[] = [];
+    for (const q of this.quests) {
+      const d = questById(q.id)!, g = d.steps[q.step]?.goal;
+      if (!g) continue;
+      if (g.t === 'reach') out.push({ pos: g.pos, label: d.title, id: q.id });
+      if (g.t === 'gather') g.nodes.forEach((n, i) => { if (!q.got.includes(i)) out.push({ pos: n, label: g.item, id: q.id }); });
+      if (g.t === 'boss') { const b = BOSSES.find((x) => x.id === g.boss); if (b) out.push({ pos: b.home, label: b.label, id: q.id }); }
+      if (g.t === 'talk') { const n = NPCS.find((x) => x.id === g.npc); if (n) out.push({ pos: n.pos, label: n.name, id: q.id }); }
+      if (g.t === 'choice') for (const o of g.options) { const n = NPCS.find((x) => x.id === o.npc); if (n && npcVisible(n, this.flags)) out.push({ pos: n.pos, label: n.name, id: q.id }); }
+    }
+    return out;
+  }
+
   // ───────── 몬스터 ─────────
   private spawn(dt: number) {
     const p = this.player;
-    this.bossCd = Math.max(0, this.bossCd - dt);
+    for (const k in this.bossCd) this.bossCd[k] = Math.max(0, this.bossCd[k] - dt);
     if (p.dead) return;
     this.monsters = this.monsters.filter((m) => m.boss || dist(m.pos, p.pos) < 42);
-    if (this.bossCd <= 0 && dist(p.pos, BOSS_HOME) < 30 && !this.monsters.some((m) => m.boss)) {
-      this.makeMonster('warden', { ...BOSS_HOME }, 12, false);
-      this.events.push({ type: 'toast', text: '무덤 수호자가 깨어났습니다!' });
+    // 보스: 자기 자리 근처에 오면 깨어난다
+    for (const b of BOSSES) {
+      if ((this.bossCd[b.id] ?? 0) > 0 || (b.unless && this.flags.has(b.unless))) continue;
+      if (dist(p.pos, b.home) < b.wake && !this.monsters.some((m) => m.bossId === b.id)) this.spawnBoss(b);
     }
+    // 다른 지방으로 넘어가면 보스도 잠든다
+    this.monsters = this.monsters.filter((m) => !m.boss || mapOf(m.pos) === mapOf(p.pos));
     // 마을 깊숙이 있을 때는 바깥 몬스터를 만들지 않는다
-    if (inTown(p.pos) && p.pos.z > 44) return;
+    const town = mapOf(p.pos).town;
+    if (inRect(p.pos, town.rect, -10)) return;
     const want = 10 + Math.min(6, Math.floor(p.level / 2));
+    const b = mapOf(p.pos).bounds;
     let tries = 0;
     while (this.monsters.filter((m) => !m.boss && dist(m.pos, p.pos) < 32).length < want && tries++ < 12) {
       const a = Math.random() * Math.PI * 2, r = rand(15, 25);
       const pos = { x: p.pos.x + Math.sin(a) * r, z: p.pos.z + Math.cos(a) * r };
-      if (inTown(pos, 6) || pos.x < BOUNDS.minX + 2 || pos.x > BOUNDS.maxX - 2 || pos.z < BOUNDS.minZ + 2 || pos.z > BOUNDS.maxZ - 2) continue;
-      if (dist(pos, BOSS_HOME) < 12) continue;
+      if (inSafe(pos, 6) || pos.x < b.minX + 2 || pos.x > b.maxX - 2 || pos.z < b.minZ + 2 || pos.z > b.maxZ - 2) continue;
+      if (BOSSES.some((bb) => dist(pos, bb.home) < 12)) continue;
+      const zone = zoneAt(pos);
+      const mobs = zone.mobs.filter(([, , unless]) => !unless || !this.flags.has(unless));
+      if (!mobs.length) continue;
       const lvl = levelAt(pos) + (Math.random() < 0.25 ? 1 : 0);
-      const kinds = (Object.keys(MONSTERS) as MonsterKind[]).filter((k) => MONSTERS[k].weight > 0);
-      const total = kinds.reduce((s, k) => s + MONSTERS[k].weight, 0);
-      let w = Math.random() * total, kind: MonsterKind = 'minion';
-      for (const k of kinds) { w -= MONSTERS[k].weight; if (w <= 0) { kind = k; break; } }
+      const total = mobs.reduce((s, m) => s + m[1], 0);
+      let w = Math.random() * total, kind: MonsterKind = mobs[0][0];
+      for (const [k, wt] of mobs) { w -= wt; if (w <= 0) { kind = k; break; } }
       if (kind === 'caster' && lvl < 2) kind = 'minion';
-      this.makeMonster(kind, pos, lvl, Math.random() < 0.08);
+      // 늑대는 무리 지어 다닌다
+      const pack = MONSTERS[kind].family === 'beast' && Math.random() < 0.5 ? 2 : 1;
+      for (let i = 0; i < pack; i++) this.makeMonster(kind, { x: pos.x + i * 1.4, z: pos.z + i * 0.8 }, lvl, Math.random() < 0.08);
     }
+  }
+
+  private spawnBoss(b: BossDef) {
+    const m = this.makeMonster(b.kind, { ...b.home }, b.lv, false);
+    m.boss = true; m.bossId = b.id; m.home = { ...b.home };
+    this.events.push({ type: 'toast', text: b.toast });
   }
 
   private makeMonster(kind: MonsterKind, pos: Vec, lvl: number, elite: boolean) {
     const d = MONSTERS[kind];
     resolve(pos, d.radius, this.props, true);
-    const boss = kind === 'warden';
+    const boss = false;
     const hpM = (1 + 0.32 * (lvl - 1)) * (elite ? 2.8 : 1);
     const hp = Math.round(d.hp * hpM);
     this.monsters.push({
@@ -825,11 +1017,12 @@ export class Game {
       atk: d.atk * (1 + 0.2 * (lvl - 1)) * (elite ? 1.5 : 1), def: d.def + lvl * 0.5,
       xp: Math.round(d.xp * (1 + 0.2 * (lvl - 1)) * (elite ? 4 : 1)), attackCd: rand(0.5, 1.5), windup: 0, elite, boss, slow: 0, dot: 0, dotT: 0,
     });
+    return this.monsters[this.monsters.length - 1];
   }
 
   private updateMonsters(dt: number) {
     const p = this.player;
-    const hidden = p.stealth > 0 || p.dead || inTown(p.pos, 0.5); // 마을 안에 있으면 쫓아오지 않는다
+    const hidden = p.stealth > 0 || p.dead || inSafe(p.pos, 0.5); // 마을·야영지 안에 있으면 쫓아오지 않는다
     for (const m of this.monsters) {
       const d = MONSTERS[m.kind];
       m.hitFlash = Math.max(0, m.hitFlash - dt * 5);
@@ -851,8 +1044,8 @@ export class Game {
         if (m.windup <= 0) this.monsterStrike(m);
         continue;
       }
-      if (m.boss && dist(m.pos, BOSS_HOME) > 24) { // 보스는 무덤을 멀리 떠나지 않는다
-        const home = norm(sub(BOSS_HOME, m.pos));
+      if (m.boss && m.home && dist(m.pos, m.home) > (BOSSES.find((b) => b.id === m.bossId)?.leash ?? 24)) { // 보스는 자기 자리를 멀리 떠나지 않는다
+        const home = norm(sub(m.home, m.pos));
         m.pos.x += home.x * m.speed * 1.5 * dt; m.pos.z += home.z * m.speed * 1.5 * dt; m.facing = angleOf(home);
         m.hp = Math.min(m.maxHp, m.hp + m.maxHp * 0.1 * dt);
         continue;
@@ -868,7 +1061,7 @@ export class Game {
       if (dd <= reach && m.attackCd <= 0) {
         m.attackCd = d.attackCd * rand(0.85, 1.15);
         m.windup = m.boss ? 0.9 : d.ranged ? 0.4 : 0.3;
-        if (m.boss) this.events.push({ type: 'fx', fx: 'slam', pos: { ...m.pos }, radius: d.range, color: 0xff3b2f });
+        if (m.boss && !d.ranged && d.family !== 'beast') this.events.push({ type: 'fx', fx: 'slam', pos: { ...m.pos }, radius: d.range, color: 0xff3b2f });
       }
     }
     // 몬스터끼리 겹치지 않게 살짝 밀어낸다
@@ -894,7 +1087,7 @@ export class Game {
       const dir = norm(sub(p.pos, m.pos)), speed = 9;
       this.projectiles.push({
         id: this.nextId++, pos: { ...m.pos }, vel: { x: dir.x * speed, z: dir.z * speed }, dmg: m.atk, crit: false, radius: 0.35,
-        life: (d.range * 1.4) / speed, owner: 'monster', pierce: false, hit: new Set(), color: 0x9dff7a,
+        life: (d.range * 1.4) / speed, owner: 'monster', pierce: false, hit: new Set(), color: d.shot ?? 0x9dff7a,
       });
       return;
     }
@@ -919,7 +1112,7 @@ export class Game {
           } else { this.hitMonster(m, pr.dmg, pr.crit, pr); this.events.push({ type: 'fx', fx: 'hit', pos: { ...pr.pos }, radius: 0.6, color: pr.color }); }
           if (!pr.pierce) { dead = true; break; }
         }
-      } else if (inTown(pr.pos)) dead = true; // 마을 울타리가 막는다
+      } else if (inSafe(pr.pos)) dead = true; // 마을 울타리가 막는다
       else if (!p.dead && !p.dash && dist(p.pos, pr.pos) < p.radius + pr.radius) {
         this.hurtPlayer(pr.dmg); dead = true;
       }

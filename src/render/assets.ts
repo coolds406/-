@@ -229,6 +229,7 @@ export class Animator {
   private baseName = '';
   private onceAct: THREE.AnimationAction | null = null;
   dead = false;
+  moving = false;
 
   constructor(root: THREE.Object3D, clips: THREE.AnimationClip[]) {
     this.mixer = new THREE.AnimationMixer(root);
@@ -251,7 +252,7 @@ export class Animator {
   }
 
   // 반복 동작 (대기·달리기)
-  loop(name: string, speed = 1) {
+  loop(name: string, speed = 1, _fade?: number) {
     const a = this.actions.get(name);
     if (!a) return;
     a.setLoop(THREE.LoopRepeat, Infinity);
@@ -262,7 +263,7 @@ export class Animator {
   }
 
   // 한 번만 재생하는 동작 (공격·피격·사망)
-  play(name: string, speed = 1, fade = 0.08) {
+  play(name: string, speed = 1, fade = 0.08, _o?: PlayOpts) {
     const a = this.actions.get(name);
     if (!a || this.dead) return;
     a.setLoop(THREE.LoopOnce, 1);
@@ -286,3 +287,120 @@ export class Animator {
 
   update(dt: number) { this.mixer.update(dt); }
 }
+
+// ───────── 사람 캐릭터 전용: 상체·하체를 나눠 재생 ─────────
+// 실제 사람처럼 달리면서 칼을 휘두를 수 있도록, 동작을 상체(허리 위)와 하체(골반·다리)로 나눈다.
+// 서 있을 때는 둘 다 같은 동작을, 움직일 때는 다리는 달리기·상체는 공격을 재생한다.
+export interface PlayOpts { full?: boolean; upper?: boolean; then?: [string, number] }
+const LOWER_BONE = /^(root|pelvis|thigh_|calf_|foot_|ball_)/;
+const splitCache = new Map<THREE.AnimationClip, [THREE.AnimationClip, THREE.AnimationClip]>();
+function splitClip(c: THREE.AnimationClip): [THREE.AnimationClip, THREE.AnimationClip] {
+  let r = splitCache.get(c);
+  if (!r) {
+    const up: THREE.KeyframeTrack[] = [], low: THREE.KeyframeTrack[] = [];
+    for (const t of c.tracks) (LOWER_BONE.test(t.name) ? low : up).push(t);
+    r = [new THREE.AnimationClip(c.name + '|U', c.duration, up), new THREE.AnimationClip(c.name + '|L', c.duration, low)];
+    splitCache.set(c, r);
+  }
+  return r;
+}
+interface Layer { cur: THREE.AnimationAction | null; once: THREE.AnimationAction | null; then: [string, number] | null }
+
+export class HumanAnimator {
+  mixer: THREE.AnimationMixer;
+  private acts = new Map<string, [THREE.AnimationAction, THREE.AnimationAction]>();
+  private U: Layer = { cur: null, once: null, then: null };
+  private L: Layer = { cur: null, once: null, then: null };
+  private baseName = '';
+  private baseSpeed = 1;
+  dead = false;
+  moving = false; // 렌더러가 매 프레임 알려 준다
+  private fullLock = false; // 구르기·돌진처럼 온몸 동작은 달려도 끊지 않는다
+
+  constructor(root: THREE.Object3D, clips: THREE.AnimationClip[]) {
+    this.mixer = new THREE.AnimationMixer(root);
+    for (const c of clips) {
+      const [u, l] = splitClip(c);
+      this.acts.set(c.name, [this.mixer.clipAction(u), this.mixer.clipAction(l)]);
+    }
+    this.mixer.addEventListener('finished', (e) => {
+      for (const ly of [this.U, this.L]) {
+        if (e.action !== ly.once || this.dead) continue;
+        ly.once = null;
+        if (ly === this.L) this.fullLock = false;
+        const nx = ly.then; ly.then = null;
+        const pair = nx && this.acts.get(nx[0]);
+        if (pair && !(ly === this.L && this.moving)) { this.startOnce(ly, pair[ly === this.U ? 0 : 1], nx![1], 0.12); continue; }
+        this.toBase(ly, 0.22);
+      }
+    });
+  }
+
+  has(name: string) { return this.acts.has(name); }
+  get busy() { return !!this.U.once; }
+
+  private fade(ly: Layer, next: THREE.AnimationAction | null, t: number) {
+    if (!next || next === ly.cur) return;
+    next.reset().setEffectiveWeight(1).fadeIn(t).play();
+    if (ly.cur) ly.cur.fadeOut(t);
+    ly.cur = next;
+  }
+
+  private toBase(ly: Layer, t: number) {
+    const pair = this.acts.get(this.baseName);
+    if (!pair) return;
+    const a = pair[ly === this.U ? 0 : 1];
+    a.setLoop(THREE.LoopRepeat, Infinity); a.timeScale = this.baseSpeed;
+    this.fade(ly, a, t);
+    // 상체가 다리 박자에 맞춰 다시 흔들리도록 시간 맞춤
+    if (ly === this.U && this.L.cur === pair[1]) a.time = pair[1].time;
+    if (ly === this.L && this.U.cur === pair[0]) a.time = pair[0].time;
+  }
+
+  private startOnce(ly: Layer, a: THREE.AnimationAction, speed: number, fade: number) {
+    a.setLoop(THREE.LoopOnce, 1);
+    a.clampWhenFinished = true;
+    a.timeScale = speed;
+    if (ly.cur === a) a.reset().play(); else this.fade(ly, a, fade);
+    ly.once = a;
+  }
+
+  // 반복 동작 (대기·걷기·달리기). 같은 동작이면 속도만 바꾼다
+  loop(name: string, speed = 1, fade = 0.22) {
+    const pair = this.acts.get(name);
+    if (!pair) return;
+    this.baseSpeed = speed;
+    pair[0].timeScale = pair[1].timeScale = speed;
+    // 움직이기 시작하면 다리는 공격 동작을 끊고 바로 걷는다
+    if (this.moving && this.L.once && !this.fullLock && !this.dead) { this.L.once = null; this.L.then = null; this.baseName = name; this.toBase(this.L, 0.15); }
+    if (this.baseName === name) return;
+    this.baseName = name;
+    if (this.dead) return;
+    if (!this.L.once) this.toBase(this.L, fade);
+    if (!this.U.once) this.toBase(this.U, fade);
+  }
+
+  // 한 번 재생 (공격·피격). full: 움직여도 온몸, upper: 서 있어도 상체만
+  play(name: string, speed = 1, fade = 0.08, o: PlayOpts = {}) {
+    const pair = this.acts.get(name);
+    if (!pair || this.dead) return;
+    this.startOnce(this.U, pair[0], speed, fade);
+    this.U.then = o.then ?? null;
+    const body = o.full || (!o.upper && !this.moving);
+    if (body) { this.startOnce(this.L, pair[1], speed, fade); this.L.then = o.then ?? null; this.fullLock = !!o.full; }
+  }
+
+  die(name: string, speed = 1) {
+    this.play(name, speed, 0.1, { full: true });
+    this.U.then = this.L.then = null;
+    this.dead = true;
+  }
+
+  revive() {
+    this.dead = false;
+    for (const ly of [this.U, this.L]) { ly.once = null; ly.then = null; ly.cur?.stop(); ly.cur = null; this.toBase(ly, 0.1); }
+  }
+
+  update(dt: number) { this.mixer.update(dt); }
+}
+export type AnyAnimator = Animator | HumanAnimator;

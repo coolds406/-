@@ -3,7 +3,8 @@ import { BAG_H, BAG_W, SLOT_COUNT } from '../core/game';
 import { iconUrl, MAX_RANK } from '../data/classes';
 import { itemIcon, itemName, itemSize, itemStats, RARITY_COLOR, RARITY_NAME, sellPrice } from '../core/loot';
 import type { Item, SkillDef, Slot } from '../core/types';
-import { WAYPOINTS } from '../core/world';
+import { mapOf, MAPS, npcLines, NPCS, WAYPOINTS, type NpcDef } from '../core/world';
+import { KIND_NAME, QUESTS, type QuestDef, type QuestKind } from '../core/quests';
 
 // 스킬 창 · 가방(칸 격자) · 웨이포인트 창
 const $ = (id: string) => document.getElementById(id)!;
@@ -245,13 +246,129 @@ export class WaypointWindow {
     const g = this.game();
     if (!g) return;
     const here = g.nearWaypoint()?.id;
-    $('wpList').innerHTML = WAYPOINTS.map((w) => {
+    $('wpList').innerHTML = WAYPOINTS.map((w, i) => {
       const on = g.waypoints.has(w.id);
-      return `<div class="item"><b style="color:${on ? '#9fd0ff' : '#6f6757'}">${w.name}</b><div class="btns">
+      const head = i === 0 || WAYPOINTS[i - 1].map !== w.map ? `<h3 class="sub">${MAPS[w.map].name}${mapOf(g.player.pos).id === w.map ? ' <span>현재 지방</span>' : ''}</h3>` : '';
+      return `${head}<div class="item"><b style="color:${on ? '#9fd0ff' : '#6f6757'}">${w.name}</b><div class="btns">
         <button data-wp="${w.id}" ${!on || w.id === here ? 'disabled' : ''}>${w.id === here ? '현재 위치' : on ? '이동' : '미발견'}</button></div>
         <small>${on ? '활성화됨' : '가 본 적 없음'}</small></div>`;
     }).join('');
     $('wpWin').hidden = false;
   }
   close() { $('wpWin').hidden = true; this.onClose(); }
+}
+
+// ───────── NPC 대화 (퀘스트 받기 · 보고 · 선택 · 상점) ─────────
+export class DialogWindow {
+  onClose = () => {};
+  onShop: (n: NpcDef) => void = () => {};
+  private npc: NpcDef | null = null;
+  private acts: (() => void)[] = [];
+  private lineIdx = 0;
+  constructor(private game: () => Game | null) {
+    $('dlgOpts').addEventListener('click', (e) => {
+      const b = (e.target as HTMLElement).closest('button');
+      if (b?.dataset.i) this.acts[Number(b.dataset.i)]?.();
+    });
+  }
+  get open() { return !$('dlg').hidden; }
+  // 퀘스트 볼일이 없으면 false (바로 상점을 연다)
+  hasBusiness(n: NpcDef) {
+    const g = this.game();
+    if (!g) return false;
+    const q = g.npcQuests(n.id);
+    return n.shop === 'talk' || q.offers.length + q.talks.length + q.later.length > 0;
+  }
+  show(n: NpcDef) {
+    this.npc = n;
+    $('dlgName').textContent = n.name; $('dlgTitle').textContent = n.title;
+    this.root();
+    $('dlg').hidden = false;
+  }
+  close() { $('dlg').hidden = true; this.npc = null; this.onClose(); }
+  private render(lines: string[], opts: [string, string, () => void, boolean?][]) {
+    $('dlgText').innerHTML = lines.map((l) => `<p>${esc(l)}</p>`).join('');
+    this.acts = opts.map((o) => o[2]);
+    $('dlgOpts').innerHTML = opts.map(([label, cls, , dis], i) => `<button data-i="${i}" class="${cls}" ${dis ? 'disabled' : ''}>${label}</button>`).join('');
+  }
+  private root() {
+    const g = this.game(), n = this.npc;
+    if (!g || !n) return;
+    const q = g.npcQuests(n.id), lines = npcLines(n, g.flags);
+    const opts: [string, string, () => void, boolean?][] = [];
+    for (const t of q.talks) {
+      if (t.opts) for (const o of t.opts) opts.push([`◆ [${KIND_NAME[t.d.kind]}] ${esc(o.label)}${o.cost ? ` (${o.cost} 골드)` : ''}`, `q ${t.d.kind}`, () => {
+        const r = g.choose(t.d.id, o);
+        this.after(r.say, r.ok);
+      }, !!o.cost && g.player.gold < o.cost]);
+      else opts.push([`? [${KIND_NAME[t.d.kind]}] ${esc(t.d.title)} — 이야기하기`, `q ${t.d.kind}`, () => this.after(g.talkStep(t.d.id), true)]);
+    }
+    for (const d of q.offers) opts.push([`! [${KIND_NAME[d.kind]}] ${esc(d.title)}`, `q ${d.kind}`, () => this.offer(d)]);
+    for (const d of q.later) opts.push([`[${KIND_NAME[d.kind]}] ${esc(d.title)} (Lv.${d.level} 필요)`, `q ${d.kind}`, () => {}, true]);
+    if (n.shop !== 'talk') opts.push([{ potion: '물건 보기', weapon: '물건 보기', smith: '강화하기', exchange: '거래소 열기', inn: '쉬어 가기' }[n.shop as string] ?? '상점', 'ok', () => { const nn = n; this.close(); this.onShop(nn); }]);
+    opts.push(['작별 인사', '', () => this.close()]);
+    this.render([lines[this.lineIdx++ % lines.length]], opts);
+  }
+  private offer(d: QuestDef) {
+    const g = this.game()!;
+    this.render(d.offer, [
+      ['수락한다', 'ok', () => { g.acceptQuest(d.id); this.root(); }],
+      ['다음에 하겠다', '', () => this.root()],
+    ]);
+  }
+  private after(say: string[], ok: boolean) {
+    if (!ok && !say.length) { this.root(); return; }
+    this.render(say.length ? say : ['…'], [['계속', 'ok', () => this.root()]]);
+  }
+}
+
+// ───────── 퀘스트 목록 ─────────
+export class QuestLog {
+  onClose = () => {};
+  private tab: QuestKind = 'main';
+  constructor(private game: () => Game | null) {
+    $('btnCloseQ').addEventListener('click', () => this.close());
+    $('qTabs').addEventListener('click', (e) => {
+      const b = (e.target as HTMLElement).closest('button');
+      if (b?.dataset.tab) { this.tab = b.dataset.tab as QuestKind; this.render(); }
+    });
+    $('qList').addEventListener('click', (e) => {
+      const b = (e.target as HTMLElement).closest('button'), g = this.game();
+      if (b?.dataset.track && g) { g.tracked = b.dataset.track; this.render(); }
+    });
+  }
+  get open() { return !$('qlog').hidden; }
+  show() { this.render(); $('qlog').hidden = false; }
+  close() { $('qlog').hidden = true; this.onClose(); }
+  private render() {
+    const g = this.game();
+    if (!g) return;
+    const all = QUESTS.filter((d) => d.kind === this.tab);
+    $('qTabs').innerHTML = (['main', 'sub', 'hidden'] as QuestKind[]).map((k) => {
+      const list = QUESTS.filter((d) => d.kind === k), n = list.filter((d) => g.done.has(d.id)).length;
+      return `<button data-tab="${k}" class="${this.tab === k ? 'on' : ''}">${KIND_NAME[k]} ${n}/${list.length}</button>`;
+    }).join('');
+    const npcName = (id?: string) => NPCS.find((n) => n.id === id)?.name ?? '';
+    const rows: string[] = [];
+    for (const d of all) {
+      const q = g.qstate(d.id), done = g.done.has(d.id);
+      if (q) {
+        const steps = d.steps.map((s, i) => {
+          const gl = s.goal, cnt = i === q.step && (gl.t === 'kill' || gl.t === 'collect' || gl.t === 'gather') ? ` (${Math.min(q.n, gl.n)}/${gl.n})` : '';
+          return `<li class="${i < q.step ? 'ok' : i === q.step ? 'cur' : ''}">${i <= q.step ? esc(s.text) + cnt : '…'}</li>`;
+        }).join('');
+        rows.push(`<div class="qitem"><b>${esc(d.title)}</b><small>진행 중${g.tracked === d.id ? ' · 추적 중' : ''}</small><ol>${steps}</ol>
+          <div class="btns"><button data-track="${d.id}" ${g.tracked === d.id ? 'disabled' : ''}>추적</button></div></div>`);
+      } else if (done) rows.push(`<div class="qitem done"><b>${esc(d.title)}</b><small>완료</small></div>`);
+      else if (d.kind !== 'hidden' && d.giver) {
+        const avail = g.npcQuests(d.giver).offers.includes(d);
+        rows.push(`<div class="qitem${avail ? '' : ' done'}"><b>${avail ? esc(d.title) : '???'}</b><small>${avail ? `${npcName(d.giver)}에게 받을 수 있음` : '아직 조건이 맞지 않음'}${d.level && g.player.level < d.level ? ` · Lv.${d.level}` : ''}</small></div>`);
+      }
+    }
+    if (this.tab === 'hidden') {
+      const left = all.filter((d) => !g.qstate(d.id) && !g.done.has(d.id)).length;
+      if (left) rows.push(`<div class="qitem done"><b>??? × ${left}</b><small>세계 어딘가에 숨겨진 이야기가 있습니다</small></div>`);
+    }
+    $('qList').innerHTML = rows.join('') || '<p>아직 퀘스트가 없습니다.</p>';
+  }
 }

@@ -3,7 +3,7 @@ import { potionPrice } from '../core/game';
 import { iconUrl } from '../data/classes';
 import { buyPrice, enhanceCost, ENH_RATE, itemIcon, itemName, itemStats, MAX_PLUS, RARITY_COLOR, RARITY_NAME, sellPrice } from '../core/loot';
 import type { Item, Slot } from '../core/types';
-import type { NpcDef } from '../core/world';
+import { npcLines, type NpcDef } from '../core/world';
 
 // 마을 NPC 대화창: 물약상점 · 무기상점 · 대장간 · 거래소 · 여관 · 대화
 const $ = (id: string) => document.getElementById(id)!;
@@ -40,7 +40,8 @@ export class ShopUI {
     this.tab = { weapon: 'buy', exchange: 'market', smith: 'equip' }[npc.shop as string] ?? '';
     $('shopName').textContent = npc.name;
     $('shopTitle').textContent = npc.title;
-    $('shopLine').textContent = `“${npc.lines[this.lineIdx++ % npc.lines.length]}”`;
+    const lines = npcLines(npc, g.flags);
+    $('shopLine').textContent = `“${lines[this.lineIdx++ % lines.length]}”`;
     if (npc.shop === 'weapon') g.refreshStock();
     if (npc.shop === 'exchange') g.refreshMarket();
     this.msg('');

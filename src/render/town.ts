@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { BUILDINGS, FOUNTAIN, GATE, NPCS, TOWN, type Building, type NpcDef } from '../core/world';
+import { BUILDINGS, FOUNTAIN, NPCS, TOWNS, type Building, type NpcDef } from '../core/world';
 import { cloneProp, piece } from './assets';
 import { GRIPS, makeHuman, type HumanLook, type Rig } from './models';
 
@@ -110,18 +110,28 @@ export function buildTown(scene: THREE.Scene) {
       put(stat, i % 2 ? 'Prop_WoodenFence_Extension1' : 'Prop_WoodenFence_Single', x0 + (x1 - x0) * t, 0, z0 + (z1 - z0) * t, ry, len / n / 2.06, 1.7, 1);
     }
   };
-  const { minX, maxX, minZ, maxZ } = TOWN;
-  fence(minX, minZ, GATE.x - GATE.half, minZ); fence(GATE.x + GATE.half, minZ, maxX, minZ);
-  fence(maxX, minZ, maxX, maxZ); fence(maxX, maxZ, minX, maxZ); fence(minX, maxZ, minX, minZ);
-  // 북문: 기둥 두 개와 아치
-  for (const s of [-1, 1]) {
-    put(stat, 'Corner_Exterior_Brick', GATE.x + s * (GATE.half + 0.2), 0, minZ, 0, 2.4, 1.5, 2.4);
+  for (const tw of TOWNS) {
+    const { minX, maxX, minZ, maxZ } = tw.rect;
+    const edge = (side: 'n' | 's' | 'e' | 'w', a0: number, a1: number, line: (a: number) => [number, number]) => {
+      const cuts = tw.gates.filter((g) => g.side === side).map((g) => [g.at - g.half, g.at + g.half]).sort((a, b) => a[0] - b[0]);
+      let cur = a0;
+      for (const [c0, c1] of [...cuts, [a1, a1]]) { if (c0 > cur) { const [x0, z0] = line(cur), [x1, z1] = line(c0); fence(x0, z0, x1, z1); } cur = c1; }
+    };
+    edge('n', minX, maxX, (a) => [a, minZ]); edge('s', minX, maxX, (a) => [a, maxZ]);
+    edge('w', minZ, maxZ, (a) => [minX, a]); edge('e', minZ, maxZ, (a) => [maxX, a]);
+    // 문: 기둥 두 개와 아치
+    for (const g of tw.gates) {
+      const horiz = g.side === 'n' || g.side === 's';
+      const gx = horiz ? g.at : g.side === 'w' ? minX : maxX, gz = horiz ? (g.side === 'n' ? minZ : maxZ) : g.at;
+      const ry = horiz ? 0 : Math.PI / 2;
+      for (const s2 of [-1, 1]) put(stat, 'Corner_Exterior_Brick', gx + (horiz ? s2 * (g.half + 0.2) : 0), 0, gz + (horiz ? 0 : s2 * (g.half + 0.2)), 0, 2.4, 1.5, 2.4);
+      put(stat, 'Wall_Arch', gx, 0, gz, ry, g.half + 0.4, 1.45, 3);
+      const gateSign = label(tw.name, '안전 지대', '#ffe2a0', 0.9);
+      gateSign.position.set(gx, 4.8, gz);
+      gateSign.userData.townSign = true;
+      scene.add(gateSign);
+    }
   }
-  put(stat, 'Wall_Arch', GATE.x, 0, minZ, 0, GATE.half + 0.4, 1.45, 3);
-  const gateSign = label('잿불 마을', '안전 지대', '#ffe2a0', 0.9);
-  gateSign.position.set(GATE.x, 4.8, minZ);
-  gateSign.userData.townSign = true;
-  scene.add(gateSign);
   // 광장 소품
   const deco: [string, number, number, number][] = [
     ['Prop_Wagon', 11, 51, 0.6], ['Prop_Crate', 11, 47.5, 0], ['Prop_Crate', 12, 48.5, 0.5], ['Prop_Crate', -11, 47.5, 0.3],
@@ -150,11 +160,15 @@ export function buildTown(scene: THREE.Scene) {
     o.position.set(x, 0, z);
     stat.add(o);
   }
-  return { stat, roofs, lights: lamps.filter((_, i) => i !== 1) };
+  // 은빛서리 요새 가로등과 짐수레
+  const holdLamps: [number, number][] = [[396, 52], [404, 52.5], [381, 66], [381, 70], [394, 70], [406, 70], [394, 62], [406, 62]];
+  for (const [x, z] of holdLamps) { const o = cloneProp('post_lantern', 3); o.position.set(x, 0, z); stat.add(o); }
+  for (const [n, x, z, r] of [['Prop_Wagon', 410, 70, 0.4], ['Prop_Crate', 389, 66, 0.2], ['Prop_Crate', 389.8, 67.2, 1], ['Prop_Crate', 412, 82, 0.5]] as [string, number, number, number][]) put(stat, n, x, 0, z, r);
+  return { stat, roofs, lights: [...lamps.filter((_, i) => i !== 1), ...holdLamps] };
 }
 
 // ───────── NPC ─────────
-export interface NpcRig { def: NpcDef; rig: Rig; mark: THREE.Sprite; name: THREE.Sprite }
+export interface NpcRig { def: NpcDef; rig: Rig; mark: THREE.Sprite; qOffer: THREE.Sprite; qTalk: THREE.Sprite; name: THREE.Sprite }
 
 export function npcLook(n: NpcDef): HumanLook {
   const L = n.look;
@@ -177,7 +191,10 @@ export function buildNpcs(scene: THREE.Scene): NpcRig[] {
     const mark = label(def.shop === 'talk' ? '…' : '!', null, '#ffd24a', 0.9);
     mark.position.set(def.pos.x, 3.3, def.pos.z);
     scene.add(mark);
-    return { def, rig, mark, name };
+    // 퀘스트 표시: ! 받을 퀘스트 · ? 보고할 퀘스트
+    const qOffer = label('!', null, '#ffd700', 1.25), qTalk = label('?', null, '#7af0ff', 1.25);
+    for (const q of [qOffer, qTalk]) { q.position.set(def.pos.x, 3.4, def.pos.z); q.visible = false; scene.add(q); }
+    return { def, rig, mark, qOffer, qTalk, name };
   });
 }
 

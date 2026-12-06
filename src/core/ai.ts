@@ -2,7 +2,7 @@ import type { Game } from './game';
 import type { Input, SkillDef } from './types';
 import { SLOT_COUNT } from './game';
 import { dist, norm, sub } from './vec';
-import { FOUNTAIN, GATE, inTown, pathX, TOWN } from './world';
+import { inSafe, inTown, mapOf, PASSES, townAt } from './world';
 
 // 자동전투. 사람이 조작하는 것과 똑같이 Input을 만들어 낸다.
 // 그래서 수동 조작(조이스틱)과 자동전투가 같은 규칙으로 움직이고, 수동 입력이 있으면 그쪽이 우선이다.
@@ -46,20 +46,28 @@ export function autoInput(g: Game, dt: number): Input {
   }
 
   // 마을 안에서는 북문으로 걸어 나간다
-  if (inTown(p.pos)) {
-    let goal = Math.abs(p.pos.x - GATE.x) > 2 && p.pos.z > GATE.z + 3 ? { x: GATE.x, z: GATE.z + 2 } : { x: GATE.x, z: GATE.z - 6 };
-    if (p.pos.z > FOUNTAIN.z - 4 && Math.abs(p.pos.x - FOUNTAIN.x) < 4.5) goal = { x: FOUNTAIN.x + (p.pos.x >= FOUNTAIN.x ? 4.5 : -4.5), z: FOUNTAIN.z - 5 }; // 분수를 돌아간다
+  // 마을 안에서는 북문으로 걸어 나간다 (광장 장식을 돌아서)
+  const town = townAt(p.pos);
+  if (town) {
+    const G = { x: town.gates[0].at, z: town.rect.minZ }, O = town.obstacle, cx = (O.minX + O.maxX) / 2;
+    let goal = Math.abs(p.pos.x - G.x) > 2 && p.pos.z > G.z + 3 ? { x: G.x, z: G.z + 2 } : { x: G.x, z: G.z - 6 };
+    if (p.pos.z > O.minZ - 2 && p.pos.z < O.maxZ + 6 && Math.abs(p.pos.x - cx) < 4.5) goal = { x: cx + (p.pos.x >= cx ? 4.5 : -4.5), z: O.minZ - 3 };
     input.move = norm(sub(goal, p.pos));
     return input;
   }
 
   if (!target) {
-    // 레벨에 맞는 사냥터로 이동한 뒤 그 근처를 돌아다닌다
-    const goalZ = p.level >= 9 ? -60 : p.level >= 5 ? -40 : 8;
-    const goal = { x: pathX(goalZ), z: goalZ };
+    // 레벨에 맞는 사냥터로 이동한 뒤 그 근처를 돌아다닌다 (길이 열렸고 충분히 강하면 고원으로)
+    const M = mapOf(p.pos);
+    let goal: { x: number; z: number };
+    if (M.id === 'vale' && p.level >= 12 && g.flags.has('passOpen')) { const ps = PASSES[0]; goal = { x: ps.rect.maxX, z: (ps.rect.minZ + ps.rect.maxZ) / 2 }; }
+    else {
+      const goalZ = M.id === 'frost' ? (p.level >= 17 ? -50 : p.level >= 13 ? 0 : 40) : p.level >= 9 ? -60 : p.level >= 5 ? -40 : 8;
+      goal = { x: M.pathX(goalZ), z: goalZ };
+    }
     wanderT -= dt;
     if (wanderT <= 0) { wanderT = 3; const a = Math.random() * Math.PI * 2; wander = { x: Math.sin(a), z: Math.cos(a) }; }
-    if (dist(goal, p.pos) > 16 || p.pos.z > TOWN.minZ - 6) wander = norm(sub(goal, p.pos));
+    if (dist(goal, p.pos) > 16 || inSafe(p.pos, 6)) wander = norm(sub(goal, p.pos));
     input.move = wander;
     return input;
   }

@@ -1,41 +1,124 @@
 import { seeded } from './rng';
-import type { Vec } from './types';
+import type { MonsterKind, Vec } from './types';
 
-// ───────── 월드 지도 ─────────
-// 화면 위쪽(북쪽)이 z 음수. 남쪽 마을에서 시작해 북문으로 나가면
-// 속삭이는 숲(Lv1~4) → 잿빛 묘지(Lv5~9) → 수호자의 무덤(보스) 순서로 이어진다.
-export const BOUNDS = { minX: -70, maxX: 70, minZ: -98, maxZ: 92 };
-export const WORLD_HALF = 70; // (호환용)
+// ───────── 세계 지도 ─────────
+// 잿빛 왕국은 두 지방으로 이루어진다. 두 지도는 같은 좌표계 안에서 멀리 떨어져 있고(서리송곳은 x+400),
+// 고갯길을 지나면 순간이동하듯 넘어간다.
+//  · 잿불 골짜기(vale): 잿불 마을 → 속삭이는 숲(사냥꾼 야영지, 도적 소굴) → 잿빛 묘지 → 수호자의 무덤
+//  · 서리송곳 고원(frost): 은빛서리 요새 → 서리 고갯길 → 얼어붙은 숲(얼어붙은 호수) → 서리 폐허(서리 군주)
+// 화면 위쪽(북쪽)이 z 음수.
 
 export interface Rect { minX: number; maxX: number; minZ: number; maxZ: number }
+export type MapId = 'vale' | 'frost';
+export interface Gate { side: 'n' | 's' | 'e' | 'w'; at: number; half: number }
+export interface TownDef { id: string; name: string; rect: Rect; gates: Gate[]; spawn: Vec; portal: Vec; obstacle: Rect; plaza: Vec }
+export interface GameMap {
+  id: MapId; name: string; bounds: Rect; town: TownDef; snow: boolean;
+  pathX: (z: number) => number;       // 큰길 (북문에서 북쪽 끝까지)
+  roads: Rect[];                      // 그 밖의 곧은 길
+}
 
-// 마을: 몬스터가 들어올 수 없는 안전 지대
-export const TOWN: Rect = { minX: -40, maxX: 40, minZ: 32, maxZ: 88 };
-export const GATE = { x: 0, z: 32, half: 3.2 }; // 북문
-export const SPAWN_POINT: Vec = { x: 0, z: 60 };
-export const FOUNTAIN: Vec = { x: 0, z: 53 }; // 광장 분수  // 마을 광장 (부활 장소)
+const FX = 400; // 서리송곳 고원의 x 위치
+
+export const MAPS: Record<MapId, GameMap> = {
+  vale: {
+    id: 'vale', name: '잿불 골짜기', snow: false,
+    bounds: { minX: -70, maxX: 70, minZ: -98, maxZ: 92 },
+    town: {
+      id: 'town', name: '잿불 마을', rect: { minX: -40, maxX: 40, minZ: 32, maxZ: 88 }, gates: [{ side: 'n', at: 0, half: 3.2 }],
+      spawn: { x: 0, z: 60 }, portal: { x: 7, z: 48 }, obstacle: { minX: -2.2, maxX: 2.2, minZ: 50.8, maxZ: 55.2 }, plaza: { x: 0, z: 54 },
+    },
+    pathX: (z) => Math.sin(z * 0.05) * 9,
+    roads: [],
+  },
+  frost: {
+    id: 'frost', name: '서리송곳 고원', snow: true,
+    bounds: { minX: FX - 70, maxX: FX + 70, minZ: -98, maxZ: 92 },
+    town: {
+      id: 'hold', name: '은빛서리 요새', rect: { minX: FX - 22, maxX: FX + 22, minZ: 50, maxZ: 86 },
+      gates: [{ side: 'n', at: FX, half: 3.2 }, { side: 'w', at: 68, half: 3.2 }],
+      spawn: { x: FX, z: 74 }, portal: { x: FX + 7, z: 60 }, obstacle: { minX: FX - 1.6, maxX: FX + 1.6, minZ: 64.4, maxZ: 67.6 }, plaza: { x: FX, z: 66 },
+    },
+    pathX: (z) => FX + Math.sin(z * 0.06) * 10,
+    roads: [{ minX: FX - 70, maxX: FX - 22, minZ: 66, maxZ: 70 }], // 서쪽 문 → 고갯길
+  },
+};
+export const mapOf = (p: Vec): GameMap => (p.x > 200 ? MAPS.frost : MAPS.vale);
+export const TOWNS = Object.values(MAPS).map((m) => m.town);
+
+// 예전 코드와의 호환용 (잿불 골짜기 기준)
+export const BOUNDS = MAPS.vale.bounds;
+export const TOWN = MAPS.vale.town.rect;
+export const GATE = { x: 0, z: 32, half: 3.2 };
+export const SPAWN_POINT: Vec = MAPS.vale.town.spawn;
+export const FOUNTAIN: Vec = { x: 0, z: 53 };
+export const TOWN_PORTAL: Vec = MAPS.vale.town.portal;
 export const BOSS_HOME: Vec = { x: 0, z: -84 };
 
-export interface Zone { id: string; name: string; minZ: number; maxZ: number; lv: [number, number]; safe?: boolean }
+// ───────── 지역 ─────────
+// mobs: [몬스터, 비율, 이 플래그가 켜지면 더는 나오지 않음]
+export type Mob = [MonsterKind, number, string?];
+export interface Zone { id: string; name: string; map: MapId; minZ: number; maxZ: number; rect?: Rect; lv: [number, number]; safe?: boolean; mobs: Mob[] }
+
+// 특별한 장소 (사각형)
+export const CAMP: Rect = { minX: -51, maxX: -33, minZ: 5, maxZ: 19 };       // 사냥꾼 야영지 (안전)
+export const BANDIT_CAMP: Rect = { minX: 36, maxX: 62, minZ: -6, maxZ: 18 }; // 도적 소굴
+export const LAKE: Rect = { minX: FX - 64, maxX: FX - 36, minZ: -56, maxZ: -30 }; // 얼어붙은 호수
+
+const SKEL: Mob[] = [['minion', 5], ['stalker', 3], ['caster', 2]];
 export const ZONES: Zone[] = [
-  { id: 'town', name: '잿불 마을', minZ: 32, maxZ: 999, lv: [0, 0], safe: true },
-  { id: 'forest', name: '속삭이는 숲', minZ: -22, maxZ: 32, lv: [1, 4] },
-  { id: 'grave', name: '잿빛 묘지', minZ: -72, maxZ: -22, lv: [5, 9] },
-  { id: 'crypt', name: '수호자의 무덤', minZ: -999, maxZ: -72, lv: [12, 12] },
+  { id: 'town', name: '잿불 마을', map: 'vale', minZ: 0, maxZ: 0, rect: MAPS.vale.town.rect, lv: [0, 0], safe: true, mobs: [] },
+  { id: 'camp', name: '사냥꾼 야영지', map: 'vale', minZ: 0, maxZ: 0, rect: CAMP, lv: [0, 0], safe: true, mobs: [] },
+  { id: 'banditCamp', name: '도적 소굴', map: 'vale', minZ: 0, maxZ: 0, rect: BANDIT_CAMP, lv: [4, 6], mobs: [['bandit', 5, 'banditsGone'], ['banditArcher', 3, 'banditsGone'], ['wolf', 1]] },
+  { id: 'forest', name: '속삭이는 숲', map: 'vale', minZ: -22, maxZ: 999, lv: [1, 4], mobs: [['wolf', 5], ['bandit', 2, 'banditsGone'], ['banditArcher', 1, 'banditsGone']] },
+  { id: 'grave', name: '잿빛 묘지', map: 'vale', minZ: -72, maxZ: -22, lv: [5, 9], mobs: SKEL },
+  { id: 'crypt', name: '수호자의 무덤', map: 'vale', minZ: -999, maxZ: -72, lv: [11, 12], mobs: SKEL },
+  { id: 'hold', name: '은빛서리 요새', map: 'frost', minZ: 0, maxZ: 0, rect: MAPS.frost.town.rect, lv: [0, 0], safe: true, mobs: [] },
+  { id: 'lake', name: '얼어붙은 호수', map: 'frost', minZ: 0, maxZ: 0, rect: LAKE, lv: [15, 17], mobs: [['wraith', 3], ['frostWolf', 2]] },
+  { id: 'pass', name: '서리 고갯길', map: 'frost', minZ: 50, maxZ: 999, lv: [10, 12], mobs: [['frostWolf', 4], ['raider', 2]] },
+  { id: 'frostwood', name: '얼어붙은 숲', map: 'frost', minZ: -30, maxZ: 50, lv: [12, 16], mobs: [['frostWolf', 4], ['raider', 3], ['raiderArcher', 2], ['wraith', 1]] },
+  { id: 'ruins', name: '서리 폐허', map: 'frost', minZ: -999, maxZ: -30, lv: [16, 20], mobs: [['frostKnight', 3], ['wraith', 3], ['raider', 1]] },
 ];
 export const inRect = (p: Vec, r: Rect, m = 0) => p.x > r.minX - m && p.x < r.maxX + m && p.z > r.minZ - m && p.z < r.maxZ + m;
-export const inTown = (p: Vec, m = 0) => inRect(p, TOWN, m);
+// 어느 마을이든 마을 안인가
+export const inTown = (p: Vec, m = 0) => TOWNS.some((t) => inRect(p, t.rect, m));
+export const townAt = (p: Vec, m = 0) => TOWNS.find((t) => inRect(p, t.rect, m)) ?? null;
+// 몬스터가 들어올 수 없는 곳 (마을·야영지)
+const SAFE_RECTS = [...TOWNS.map((t) => t.rect), CAMP];
+export const inSafe = (p: Vec, m = 0) => SAFE_RECTS.some((r) => inRect(p, r, m));
+
 export function zoneAt(p: Vec): Zone {
-  if (inTown(p)) return ZONES[0];
-  return ZONES.slice(1).find((z) => p.z >= z.minZ && p.z < z.maxZ) ?? ZONES[1];
+  const map = mapOf(p).id;
+  const list = ZONES.filter((z) => z.map === map);
+  return list.find((z) => z.rect && inRect(p, z.rect)) ?? list.find((z) => !z.rect && p.z >= z.minZ && p.z < z.maxZ) ?? list[list.length - 1];
 }
 // 지역 안에서도 북쪽으로 갈수록 몬스터 레벨이 오른다
 export function levelAt(p: Vec) {
   const z = zoneAt(p);
   if (z.safe) return 1;
-  const t = Math.min(1, Math.max(0, (z.maxZ - p.z) / (z.maxZ - z.minZ)));
+  if (z.rect) return Math.round((z.lv[0] + z.lv[1]) / 2);
+  const top = Math.min(z.maxZ, mapOf(p).bounds.maxZ), bot = Math.max(z.minZ, mapOf(p).bounds.minZ);
+  const t = Math.min(1, Math.max(0, (top - p.z) / (top - bot)));
   return Math.round(z.lv[0] + (z.lv[1] - z.lv[0]) * t);
 }
+
+// ───────── 보스 ─────────
+// 근처에 가면 깨어나고, 쓰러뜨리면 respawn 초 뒤에 다시 나타난다
+export interface BossDef { id: string; kind: MonsterKind; home: Vec; lv: number; wake: number; leash: number; respawn: number; toast: string; unless?: string; label: string }
+export const BOSSES: BossDef[] = [
+  { id: 'alpha', kind: 'alphaWolf', home: { x: -58, z: -14 }, lv: 5, wake: 20, leash: 18, respawn: 120, toast: '늑대 우두머리 「잿송곳니」가 울부짖습니다!', label: '늑대 굴' },
+  { id: 'chief', kind: 'banditChief', home: { x: 50, z: 6 }, lv: 6, wake: 18, leash: 16, respawn: 180, toast: '도적 두목 「붉은 손」 바르칸이 나타났습니다!', unless: 'banditsGone', label: '도적 두목' },
+  { id: 'warden', kind: 'warden', home: { x: 0, z: -84 }, lv: 12, wake: 30, leash: 24, respawn: 150, toast: '무덤 수호자가 깨어났습니다!', label: '수호자의 무덤' },
+  { id: 'frostLord', kind: 'frostLord', home: { x: FX, z: -84 }, lv: 20, wake: 30, leash: 24, respawn: 200, toast: '서리 군주가 얼음 왕좌에서 일어섭니다!', label: '얼음 왕좌' },
+];
+
+// ───────── 고갯길 (두 지도를 잇는 길) ─────────
+export interface Pass { id: string; rect: Rect; to: Vec; flag?: string; blocked?: string; name: string; sign: Vec }
+export const PASSES: Pass[] = [
+  { id: 'toFrost', name: '서리송곳 고갯길', rect: { minX: 66.5, maxX: 72, minZ: -52, maxZ: -44 }, sign: { x: 65, z: -48 }, to: { x: FX - 64, z: 68 }, flag: 'passOpen',
+    blocked: '무너진 바위와 얼음이 고갯길을 막고 있습니다. 길을 여는 방법을 아는 사람이 있을지도…' },
+  { id: 'toVale', name: '잿불 골짜기', rect: { minX: FX - 72, maxX: FX - 66.5, minZ: 64, maxZ: 72 }, sign: { x: FX - 65, z: 68 }, to: { x: 63, z: -48 } },
+];
 
 // ───────── 마을 건물과 NPC ─────────
 export type ShopKind = 'potion' | 'weapon' | 'smith' | 'exchange' | 'inn' | 'talk';
@@ -59,23 +142,53 @@ export const BUILDINGS: Building[] = [
   { id: 'h6', label: '', x: 30, z: 78, w: 3, d: 2, face: 'n', style: 'brick', roof: '', chimney: true, deco: true },
   { id: 'h7', label: '', x: -15, z: 80, w: 2, d: 2, face: 'n', style: 'brick', roof: '', deco: true },
   { id: 'h8', label: '', x: 15, z: 80, w: 2, d: 2, face: 'n', style: 'plaster', roof: '', chimney: true, deco: true },
+  // 은빛서리 요새
+  { id: 'fpotion', label: '약초상', x: FX - 13, z: 58, w: 3, d: 3, face: 'e', style: 'brick', roof: 'Roof_RoundTiles_6x6', chimney: true },
+  { id: 'fweapon', label: '병참관', x: FX + 13, z: 58, w: 3, d: 3, face: 'w', style: 'brick', roof: 'Roof_RoundTiles_6x6' },
+  { id: 'hq', label: '지휘소', x: FX, z: 80, w: 4, d: 3, face: 'n', style: 'brick', roof: 'Roof_RoundTiles_8x8', chimney: true },
+  { id: 'h9', label: '', x: FX - 14, z: 76, w: 2, d: 3, face: 'e', style: 'brick', roof: '', chimney: true, deco: true },
+  { id: 'h10', label: '', x: FX + 14, z: 76, w: 2, d: 3, face: 'w', style: 'brick', roof: '', deco: true },
 ];
 
-// ───────── 웨이포인트 · 마을 포탈 ─────────
-export interface Waypoint { id: string; name: string; pos: Vec }
+// ───────── 웨이포인트 ─────────
+export interface Waypoint { id: string; name: string; pos: Vec; map: MapId }
+const vx = MAPS.vale.pathX, fx = MAPS.frost.pathX;
 export const WAYPOINTS: Waypoint[] = [
-  { id: 'town', name: '잿불 마을', pos: { x: -7, z: 48 } },
-  { id: 'forest', name: '속삭이는 숲', pos: { x: Math.sin(5 * 0.05) * 9 + 5, z: 5 } },
-  { id: 'grave', name: '잿빛 묘지', pos: { x: Math.sin(-32 * 0.05) * 9 + 5, z: -32 } },
-  { id: 'crypt', name: '무덤 입구', pos: { x: Math.sin(-64 * 0.05) * 9 + 5, z: -64 } },
+  { id: 'town', name: '잿불 마을', pos: { x: -7, z: 48 }, map: 'vale' },
+  { id: 'camp', name: '사냥꾼 야영지', pos: { x: -38, z: 10 }, map: 'vale' },
+  { id: 'forest', name: '속삭이는 숲', pos: { x: vx(5) + 5, z: 5 }, map: 'vale' },
+  { id: 'grave', name: '잿빛 묘지', pos: { x: vx(-32) + 5, z: -32 }, map: 'vale' },
+  { id: 'crypt', name: '무덤 입구', pos: { x: vx(-64) + 5, z: -64 }, map: 'vale' },
+  { id: 'hold', name: '은빛서리 요새', pos: { x: FX - 8, z: 62 }, map: 'frost' },
+  { id: 'frostwood', name: '얼어붙은 숲', pos: { x: fx(10) + 5, z: 10 }, map: 'frost' },
+  { id: 'ruins', name: '서리 폐허', pos: { x: fx(-50) + 5, z: -50 }, map: 'frost' },
 ];
 export const nearWaypoint = (p: Vec, r: number) => WAYPOINTS.some((w) => Math.hypot(w.pos.x - p.x, w.pos.z - p.z) < r);
-export const TOWN_PORTAL: Vec = { x: 7, z: 48 }; // 마을 포탈이 열리는 곳
+
+// ───────── 이야기 속 장소 (퀘스트 목표 · 소품) ─────────
+export const SPOTS = {
+  bell: { x: -30, z: -44 },            // 묘지의 종탑
+  shrine: { x: 61, z: 27 },            // 잊힌 사당 (숨겨진 곳)
+  treasure: { x: -61, z: -62 },        // 보물지도의 표시
+  smuggler: { x: 62, z: -38 },         // 밀수꾼 토비의 은신처
+  lakeEcho: { x: FX - 50, z: -43 },    // 얼어붙은 호수 한가운데
+  throne: { x: FX, z: -90 },
+};
+// 퀘스트 채집 지점
+export const NODES = {
+  mushrooms: [{ x: -20, z: 22 }, { x: 24, z: 24 }, { x: -28, z: -6 }, { x: 26, z: -14 }, { x: -12, z: -17 }, { x: 18, z: 10 }, { x: -60, z: 26 }, { x: 64, z: -16 }],
+  braziers: [0, 1, 2].map((i) => ({ x: SPOTS.shrine.x + Math.sin(i * 2.094 + 0.5) * 2.6, z: SPOTS.shrine.z + Math.cos(i * 2.094 + 0.5) * 2.6 })),
+  supplies: [{ x: FX - 30, z: 30 }, { x: FX + 28, z: 18 }, { x: FX - 18, z: -4 }, { x: FX + 34, z: -18 }, { x: FX - 46, z: 4 }, { x: FX + 50, z: 36 }],
+  crown: [{ x: FX - 40, z: -70 }, { x: FX + 36, z: -64 }, { x: FX + 18, z: -40 }],
+};
 
 export interface NpcDef {
   id: string; name: string; title: string; shop: ShopKind; pos: Vec; facing: number;
   look: { base: 'm' | 'f'; outfit: 'peasant' | 'ranger'; hair?: string; beard?: boolean; tint?: number; hood?: boolean; tool?: string; idle: string };
   lines: string[];
+  // 이야기 진행에 따라 대사가 바뀐다: 앞에서부터 처음으로 조건이 맞는 것을 쓴다
+  linesBy?: { flag: string; lines: string[] }[];
+  show?: string; hide?: string; // 이 플래그가 있어야 보임 / 있으면 사라짐
 }
 const faceTo = (from: Vec, to: Vec) => Math.atan2(to.x - from.x, to.z - from.z);
 const door = (b: Building, out = 2.2): Vec => {
@@ -83,63 +196,115 @@ const door = (b: Building, out = 2.2): Vec => {
   return b.face === 'e' ? { x: b.x + hw + out, z: b.z } : b.face === 'w' ? { x: b.x - hw - out, z: b.z }
     : b.face === 'n' ? { x: b.x, z: b.z - hd - out } : { x: b.x, z: b.z + hd + out };
 };
-const plaza = { x: 0, z: 54 };
-const npcAt = (id: string) => { const p = door(BUILDINGS.find((b) => b.id === id)!); return { pos: p, facing: faceTo(p, plaza) }; };
+const npcAt = (id: string) => {
+  const b = BUILDINGS.find((x) => x.id === id)!, p = door(b);
+  return { pos: p, facing: faceTo(p, townAt(p)?.plaza ?? p) };
+};
 
 export const NPCS: NpcDef[] = [
   { id: 'ella', name: '엘라', title: '물약상인', shop: 'potion', ...npcAt('potion'),
     look: { base: 'f', outfit: 'peasant', hair: 'buns', tint: 0xb8d8a8, idle: 'Idle_Lantern_Loop' },
-    lines: ['숲에 나갈 거면 물약은 넉넉히 챙겨요.', '묘지 쪽 해골들은 독한 저주를 걸어요. 조심해요.'] },
+    lines: ['숲에 나갈 거면 물약은 넉넉히 챙겨요.', '묘지 쪽 해골들은 독한 저주를 걸어요. 조심해요.'],
+    linesBy: [{ flag: 'ashEnd', lines: ['잿가루가 그쳤어요! 이제 약초가 다시 자라겠죠.'] }] },
   { id: 'bran', name: '브란', title: '무기상인', shop: 'weapon', ...npcAt('weapon'),
     look: { base: 'm', outfit: 'ranger', hair: 'simpleparted', beard: true, tint: 0xd0b090, idle: 'Idle_FoldArms_Loop' },
-    lines: ['좋은 장비가 목숨을 살리지.', '쓸모없는 장비는 내가 사 주겠네.'] },
+    lines: ['좋은 장비가 목숨을 살리지.', '쓸모없는 장비는 내가 사 주겠네.'],
+    linesBy: [{ flag: 'banditsGone', lines: ['도적들이 사라져서 숲길로 물건이 다시 들어오고 있네. 자네 덕이야.'] }] },
   { id: 'gorn', name: '고른', title: '대장장이', shop: 'smith', ...npcAt('smith'),
     look: { base: 'm', outfit: 'peasant', hair: 'buzzed', beard: true, tint: 0x9a8a7a, tool: 'hammer', idle: 'Fixing_Kneeling' },
     lines: ['강화는 운이야. 높은 단계일수록 실패가 잦지.', '+6부터는 실패하면 한 단계 떨어진다네.'] },
   { id: 'mira', name: '미라', title: '거래소 중개인', shop: 'exchange', ...npcAt('exchange'),
     look: { base: 'f', outfit: 'ranger', hair: 'long', tint: 0xc0a0d8, idle: 'Idle_Talking_Loop' },
     lines: ['다른 모험가들이 올린 물건을 살 수 있어요.', '물건을 등록하면 누군가 사 갈 거예요. 수수료는 5%예요.'] },
-  { id: 'hana', name: '하나', title: '여관 주인', shop: 'inn', ...npcAt('inn', ),
+  { id: 'hana', name: '하나', title: '여관 주인', shop: 'inn', ...npcAt('inn'),
     look: { base: 'f', outfit: 'peasant', hair: 'simpleparted', tint: 0xe0c0a0, idle: 'Idle_Talking_Loop' },
     lines: ['쓰러지면 이곳에서 다시 눈을 뜰 거예요.', '푹 쉬고 가요. 체력과 마나를 채워 드릴게요.'] },
   { id: 'aldo', name: '알도', title: '촌장', shop: 'talk', pos: { x: -4, z: 56 }, facing: 0.6,
     look: { base: 'm', outfit: 'peasant', hair: 'buzzed', beard: true, tint: 0x8090b0, idle: 'Idle_Talking_Loop' },
-    lines: ['왕이 사라진 뒤로 잿가루가 그치질 않는구먼.', '북문을 나서면 속삭이는 숲, 더 북쪽엔 잿빛 묘지가 있네.', '묘지 끝의 무덤에는 수호자가 잠들어 있다고 하지.'] },
+    lines: ['왕이 사라진 뒤로 잿가루가 그치질 않는구먼.', '북문을 나서면 속삭이는 숲, 더 북쪽엔 잿빛 묘지가 있네.', '묘지 끝의 무덤에는 수호자가 잠들어 있다고 하지.'],
+    linesBy: [
+      { flag: 'ashEnd', lines: ['보게, 하늘이 맑아. 자네가 잿불 심장을 되찾아 준 덕일세.'] },
+      { flag: 'sealSera', lines: ['…인장을 그 여자에게 넘겼다지. 자네 선택이니 뭐라 하진 않겠네.'] },
+      { flag: 'sealAldo', lines: ['인장 덕에 고갯길을 열 수 있었네. 서리송곳 고원을 조심하게.'] },
+    ] },
   { id: 'guard', name: '로웬', title: '문지기', shop: 'talk', pos: { x: 4.5, z: 35 }, facing: Math.PI,
     look: { base: 'm', outfit: 'ranger', hood: false, hair: 'buzzed', tint: 0x8898a8, tool: 'axe', idle: 'Idle_Shield_Loop' },
-    lines: ['문 밖은 위험하다. 몬스터는 마을 울타리를 넘지 못하지.', '숲 깊이 들어갈수록 강한 놈들이 나온다.'] },
+    lines: ['문 밖은 위험하다. 몬스터는 마을 울타리를 넘지 못하지.', '숲 깊이 들어갈수록 강한 놈들이 나온다.'],
+    linesBy: [{ flag: 'banditsGone', lines: ['도적 소굴이 비었다니, 오랜만에 두 발 뻗고 자겠군.'] }] },
+  { id: 'sera', name: '세라', title: '떠돌이', shop: 'talk', pos: { x: 7, z: 72.5 }, facing: -2.4, show: 'seraArrived', hide: 'seraLeft',
+    look: { base: 'f', outfit: 'ranger', hood: true, hair: 'long', tint: 0x6a6a8a, idle: 'Idle_FoldArms_Loop' },
+    lines: ['…왕의 인장. 그걸 찾으면 나에게 먼저 보여 줘.', '이 마을 사람들은 진실을 몰라. 잿가루가 왜 내리는지.'] },
+  // 사냥꾼 야영지
+  { id: 'kael', name: '카엘', title: '사냥꾼', shop: 'talk', pos: { x: -42, z: 13 }, facing: 1.2,
+    look: { base: 'm', outfit: 'ranger', hood: false, hair: 'simpleparted', beard: true, tint: 0x7a8a5a, idle: 'Idle_FoldArms_Loop' },
+    lines: ['늑대들이 예전보다 사나워졌어. 잿가루 때문일까.', '야영지 안에서는 쉬어도 돼. 짐승들이 불을 무서워하거든.'],
+    linesBy: [{ flag: 'alphaDead', lines: ['잿송곳니가 쓰러진 뒤로 숲이 조용해졌어. 고맙다, 친구.'] }] },
+  // 숨겨진 인물: 밀수꾼
+  { id: 'tobi', name: '토비', title: '밀수꾼', shop: 'talk', ...{ pos: SPOTS.smuggler, facing: -1.8 },
+    look: { base: 'm', outfit: 'ranger', hood: true, hair: 'buzzed', tint: 0x4a4440, idle: 'Idle_Talking_Loop' },
+    lines: ['쉿, 목소리 낮춰. 여긴 아무도 모르는 길이야.'] },
+  // 은빛서리 요새
+  { id: 'brenna', name: '브렌나', title: '요새 사령관', shop: 'talk', pos: { x: FX - 3, z: 74 }, facing: Math.PI,
+    look: { base: 'f', outfit: 'ranger', hood: false, hair: 'long', tint: 0x9aa8c8, tool: 'axe', idle: 'Idle_Shield_Loop' },
+    lines: ['은빛서리 요새에 온 걸 환영한다, 골짜기의 모험가.', '서리 군주의 군대가 매일 밤 성벽을 두드리지.'],
+    linesBy: [{ flag: 'frostLordDead', lines: ['서리가 물러가고 있어. 요새 사람들이 처음으로 웃는다.'] }] },
+  { id: 'freya', name: '프레야', title: '약초상', shop: 'potion', ...npcAt('fpotion'),
+    look: { base: 'f', outfit: 'peasant', hair: 'buns', tint: 0xa8c8e0, idle: 'Idle_Lantern_Loop' },
+    lines: ['얼음 망령의 냉기에는 따뜻한 물약이 최고예요.'] },
+  { id: 'ivar', name: '이바르', title: '병참관', shop: 'weapon', ...npcAt('fweapon'),
+    look: { base: 'm', outfit: 'ranger', hair: 'buzzed', beard: true, tint: 0x8a96a8, idle: 'Idle_FoldArms_Loop' },
+    lines: ['요새 무기고의 물건이다. 골짜기 것보다 단단하지.'] },
+  { id: 'sera2', name: '세라', title: '왕녀', shop: 'talk', pos: { x: FX + 6, z: 72 }, facing: -2.2, show: 'sealSera',
+    look: { base: 'f', outfit: 'ranger', hood: false, hair: 'long', tint: 0x8a6ab0, idle: 'Idle_Talking_Loop' },
+    lines: ['인장을 믿고 맡겨 줘서 고마워. 이제 내 이야기를 할 차례야.'] },
 ];
+export const npcVisible = (n: NpcDef, flags: Set<string>) => (!n.show || flags.has(n.show)) && (!n.hide || !flags.has(n.hide));
+export function npcLines(n: NpcDef, flags: Set<string>) {
+  return n.linesBy?.find((l) => flags.has(l.flag))?.lines ?? n.lines;
+}
 
 // ───────── 소품·충돌 ─────────
-export interface Prop { pos: Vec; r: number; model: string; rot: number; scale: number }
+export interface Prop { pos: Vec; r: number; model: string; rot: number; scale: number; h?: number }
 
 // 숲: Kenney Nature, 묘지: KayKit Halloween. h = 보이는 높이(렌더러가 맞춘다)
-export const PROP_TYPES: { model: string; r: number; h: number; w: number; zone: 'forest' | 'grave' }[] = [
-  { model: 'nature:tree_pineTallA', r: 0.6, h: 7.5, w: 4, zone: 'forest' },
-  { model: 'nature:tree_pineTallB', r: 0.6, h: 7, w: 3, zone: 'forest' },
-  { model: 'nature:tree_pineTallD', r: 0.6, h: 8, w: 3, zone: 'forest' },
-  { model: 'nature:tree_simple_dark', r: 0.5, h: 5.5, w: 3, zone: 'forest' },
-  { model: 'nature:tree_thin_dark', r: 0.4, h: 6, w: 2, zone: 'forest' },
-  { model: 'nature:rock_largeA', r: 1.2, h: 1.0, w: 2, zone: 'forest' },
-  { model: 'nature:rock_tallB', r: 0.9, h: 2.2, w: 2, zone: 'forest' },
-  { model: 'nature:stump_oldTall', r: 0.6, h: 1.0, w: 1, zone: 'forest' },
-  { model: 'nature:log_large', r: 0.9, h: 0.8, w: 1, zone: 'forest' },
-  { model: 'tree_dead_large', r: 0.6, h: 6.5, w: 3, zone: 'grave' },
-  { model: 'tree_dead_medium', r: 0.5, h: 5, w: 3, zone: 'grave' },
-  { model: 'tree_pine_orange_large', r: 0.7, h: 7, w: 2, zone: 'grave' },
-  { model: 'gravestone', r: 0.6, h: 1.7, w: 3, zone: 'grave' },
-  { model: 'grave_A', r: 0.8, h: 1.3, w: 2, zone: 'grave' },
-  { model: 'grave_B', r: 0.8, h: 1.3, w: 2, zone: 'grave' },
-  { model: 'grave_A_destroyed', r: 0.8, h: 1.1, w: 1, zone: 'grave' },
-  { model: 'pillar', r: 0.6, h: 3.2, w: 1, zone: 'grave' },
-  { model: 'fence_pillar_broken', r: 0.5, h: 1.6, w: 1, zone: 'grave' },
-  { model: 'coffin', r: 0.8, h: 0.8, w: 1, zone: 'grave' },
+type PropZone = 'forest' | 'grave' | 'frost' | 'ruin';
+export const PROP_TYPES: { model: string; r: number; h: number; w: number; zone: PropZone[] }[] = [
+  { model: 'nature:tree_pineTallA', r: 0.6, h: 7.5, w: 4, zone: ['forest', 'frost'] },
+  { model: 'nature:tree_pineTallB', r: 0.6, h: 7, w: 3, zone: ['forest', 'frost'] },
+  { model: 'nature:tree_pineTallD', r: 0.6, h: 8, w: 3, zone: ['forest', 'frost'] },
+  { model: 'nature:tree_simple_dark', r: 0.5, h: 5.5, w: 3, zone: ['forest'] },
+  { model: 'nature:tree_thin_dark', r: 0.4, h: 6, w: 2, zone: ['forest', 'frost'] },
+  { model: 'nature:rock_largeA', r: 1.2, h: 1.0, w: 2, zone: ['forest', 'frost', 'ruin'] },
+  { model: 'nature:rock_tallB', r: 0.9, h: 2.2, w: 2, zone: ['forest', 'frost', 'ruin'] },
+  { model: 'nature:stump_oldTall', r: 0.6, h: 1.0, w: 1, zone: ['forest'] },
+  { model: 'nature:log_large', r: 0.9, h: 0.8, w: 1, zone: ['forest', 'frost'] },
+  { model: 'tree_dead_large', r: 0.6, h: 6.5, w: 3, zone: ['grave', 'ruin', 'frost'] },
+  { model: 'tree_dead_medium', r: 0.5, h: 5, w: 3, zone: ['grave', 'ruin'] },
+  { model: 'tree_pine_orange_large', r: 0.7, h: 7, w: 2, zone: ['grave'] },
+  { model: 'gravestone', r: 0.6, h: 1.7, w: 3, zone: ['grave'] },
+  { model: 'grave_A', r: 0.8, h: 1.3, w: 2, zone: ['grave', 'ruin'] },
+  { model: 'grave_B', r: 0.8, h: 1.3, w: 2, zone: ['grave'] },
+  { model: 'grave_A_destroyed', r: 0.8, h: 1.1, w: 1, zone: ['grave', 'ruin'] },
+  { model: 'pillar', r: 0.6, h: 3.2, w: 1, zone: ['grave', 'ruin', 'ruin'] },
+  { model: 'fence_pillar_broken', r: 0.5, h: 1.6, w: 1, zone: ['grave', 'ruin'] },
+  { model: 'coffin', r: 0.8, h: 0.8, w: 1, zone: ['grave'] },
 ];
 export const propType = (m: string) => PROP_TYPES.find((t) => t.model === m);
 
-// 큰 길: 북문에서 무덤까지 구불구불 이어진다 (소품을 놓지 않음)
-export const pathX = (z: number) => Math.sin(z * 0.05) * 9;
-export const onPath = (p: Vec, w = 3.5) => p.z < TOWN.minZ + 2 && Math.abs(p.x - pathX(p.z)) < w;
+// 큰 길 (소품을 놓지 않음)
+export const pathX = (z: number) => MAPS.vale.pathX(z);
+export function onPath(p: Vec, w = 3.5) {
+  const m = mapOf(p);
+  if (m.roads.some((r) => inRect(p, r, w - 2))) return true;
+  return p.z < m.town.rect.minZ + 2 && Math.abs(p.x - m.pathX(p.z)) < w;
+}
+// 소품을 비워 둘 곳
+const CLEAR: [Vec, number][] = [
+  [SPOTS.bell, 6], [SPOTS.shrine, 7], [SPOTS.treasure, 3], [SPOTS.smuggler, 4], [SPOTS.lakeEcho, 4],
+  ...BOSSES.map((b) => [b.home, 7] as [Vec, number]), ...PASSES.map((p) => [p.sign, 7] as [Vec, number]),
+  ...Object.values(NODES).flat().map((v) => [v, 2.2] as [Vec, number]),
+];
+const keepClear = (p: Vec) => inRect(p, CAMP, 3) || inRect(p, BANDIT_CAMP, -2) || inRect(p, LAKE, -3) || CLEAR.some(([c, r]) => Math.hypot(c.x - p.x, c.z - p.z) < r);
 
 export function makeProps(seed = 7): Prop[] {
   const rnd = seeded(seed);
@@ -148,45 +313,80 @@ export function makeProps(seed = 7): Prop[] {
     { pos: { x: -4, z: -78 }, r: 0.7, model: 'pillar', rot: 0, scale: 1.3 },
     { pos: { x: 4, z: -78 }, r: 0.7, model: 'pillar', rot: 0, scale: 1.3 },
     { pos: { x: 0, z: -93 }, r: 3.2, model: 'crypt', rot: 0, scale: 1 },
+    // 얼음 왕좌: 기둥이 둘러싼 폐허
+    ...[-1, 1].flatMap((s) => [-78, -86, -94].map((z) => ({ pos: { x: FX + s * 7, z }, r: 0.7, model: 'pillar', rot: 0, scale: 1.4 }))),
+    // 묘지의 종탑
+    ...[0, 1, 2, 3].map((i) => ({ pos: { x: SPOTS.bell.x + Math.sin(i * 1.57 + 0.78) * 2.4, z: SPOTS.bell.z + Math.cos(i * 1.57 + 0.78) * 2.4 }, r: 0.5, model: 'pillar', rot: 0, scale: 1.6 })),
+    // 잊힌 사당: 무너진 기둥 고리
+    ...[0, 1, 2, 3, 4, 5].map((i) => ({ pos: { x: SPOTS.shrine.x + Math.sin(i * 1.047) * 4.5, z: SPOTS.shrine.z + Math.cos(i * 1.047) * 4.5 }, r: 0.5, model: i % 2 ? 'fence_pillar_broken' : 'pillar', rot: i, scale: 1 })),
+    { pos: { ...SPOTS.shrine }, r: 0.8, model: 'gravestone', rot: 0, scale: 1.3 },
+    // 보물이 묻힌 죽은 나무
+    { pos: { x: SPOTS.treasure.x - 1.5, z: SPOTS.treasure.z - 1 }, r: 0.6, model: 'tree_dead_large', rot: 2, scale: 1.2 },
   ];
-  for (const zone of ['forest', 'grave'] as const) {
-    const bag = PROP_TYPES.filter((t) => t.zone === zone).flatMap((t) => Array(t.w).fill(t));
-    const z0 = zone === 'forest' ? -22 : -72, z1 = zone === 'forest' ? TOWN.minZ - 3 : -22;
-    const want = zone === 'forest' ? 190 : 150;
+  const fill = (map: GameMap, zone: PropZone, z0: number, z1: number, want: number) => {
+    const bag = PROP_TYPES.filter((t) => t.zone.includes(zone)).flatMap((t) => Array(t.w).fill(t));
+    const b = map.bounds;
     let n = 0, guard = 0;
     while (n < want && guard++ < 6000) {
-      const pos = { x: BOUNDS.minX + 2 + rnd() * (BOUNDS.maxX - BOUNDS.minX - 4), z: z0 + rnd() * (z1 - z0) };
-      if (onPath(pos, 4.5) || nearWaypoint(pos, 5)) continue;
+      const pos = { x: b.minX + 2 + rnd() * (b.maxX - b.minX - 4), z: z0 + rnd() * (z1 - z0) };
+      if (onPath(pos, 4.5) || nearWaypoint(pos, 5) || keepClear(pos) || inTown(pos, 3)) continue;
       const t = bag[Math.floor(rnd() * bag.length)];
       const scale = 0.85 + rnd() * 0.4, r = t.r * scale;
       if (props.some((p) => Math.hypot(p.pos.x - pos.x, p.pos.z - pos.z) < p.r + r + 2.2)) continue;
       props.push({ pos, r, model: t.model, rot: rnd() * Math.PI * 2, scale }); n++;
     }
-  }
+  };
+  const V = MAPS.vale, F = MAPS.frost;
+  fill(V, 'forest', -22, V.town.rect.minZ - 3, 190);
+  fill(V, 'grave', -72, -22, 150);
   // 마을 바깥쪽 남·동·서 가장자리에도 나무를 둘러 숲 느낌을 준다
+  const T = V.town.rect;
   for (let i = 0; i < 70; i++) {
     const side = i % 3;
-    const pos = side === 0 ? { x: -60 + rnd() * 120, z: TOWN.maxZ + 1.5 + rnd() * 3 }
-      : side === 1 ? { x: TOWN.maxX + 2 + rnd() * 28, z: TOWN.minZ + rnd() * 60 } : { x: TOWN.minX - 2 - rnd() * 28, z: TOWN.minZ + rnd() * 60 };
-    if (props.some((p) => Math.hypot(p.pos.x - pos.x, p.pos.z - pos.z) < p.r + 2.5)) continue;
+    const pos = side === 0 ? { x: -60 + rnd() * 120, z: T.maxZ + 1.5 + rnd() * 3 }
+      : side === 1 ? { x: T.maxX + 2 + rnd() * 28, z: T.minZ + rnd() * 60 } : { x: T.minX - 2 - rnd() * 28, z: T.minZ + rnd() * 60 };
+    if (keepClear(pos) || props.some((p) => Math.hypot(p.pos.x - pos.x, p.pos.z - pos.z) < p.r + 2.5)) continue;
     const t = PROP_TYPES[Math.floor(rnd() * 5)];
     props.push({ pos, r: t.r, model: t.model, rot: rnd() * 6, scale: 0.9 + rnd() * 0.4 });
   }
+  fill(F, 'frost', -30, 92, 210);
+  fill(F, 'ruin', -98, -30, 130);
+  // 고갯길: 바위 절벽 사이의 좁은 길
+  for (const ps of PASSES) for (const s of [-1, 1]) for (let k = 0; k < 3; k++) {
+    props.push({ pos: { x: ps.sign.x + (ps.id === 'toFrost' ? 2 + k * 1.6 : -2 - k * 1.6), z: ps.sign.z + s * (5 + k * 0.8) }, r: 1.3, model: 'nature:rock_tallB', rot: k + s, scale: 1.6 + k * 0.3 });
+  }
+  // 야영지·도적 소굴 천막과 상자
+  for (const t of TENTS) props.push({ pos: { x: t.x, z: t.z }, r: 1.6, model: 'tent', rot: t.rot, scale: 1, h: 2.4 });
+  for (const [x, z, r] of CRATES) props.push({ pos: { x, z }, r: 0.6, model: 'village:Prop_Crate', rot: r, scale: 1, h: 0.6 });
   return props;
 }
+export interface Tent { x: number; z: number; rot: number; color: number }
+export const TENTS: Tent[] = [
+  { x: -46, z: 9, rot: 0.4, color: 0x7a6a4a }, { x: -46, z: 16, rot: -0.3, color: 0x6a7a4a }, { x: -37, z: 17, rot: 3.3, color: 0x7a6a4a },
+  { x: 41, z: 0, rot: 0.6, color: 0x5a2a22 }, { x: 56, z: 1, rot: -0.7, color: 0x4a2a2a }, { x: 42, z: 13, rot: 2.6, color: 0x5a3a2a }, { x: 57, z: 13, rot: -2.4, color: 0x4a2a22 },
+];
+const CRATES: [number, number, number][] = [[-40, 7, 0.3], [-39.2, 6.3, 0.9], [47, -2, 0.2], [48, -1, 0.7], [53, 15, 0.4], [44, 8, 1.1]];
+export const CAMPFIRES: Vec[] = [{ x: -42, z: 11 }, { x: 49, z: 7 }, { x: FX, z: 66 }];
 
-// 충돌용 사각형: 건물 + 울타리 (북문만 열려 있음)
+// 충돌용 사각형: 건물 + 울타리 (문만 열려 있음) + 광장 장식
 export function makeWalls(): Rect[] {
   const rects: Rect[] = BUILDINGS.map((b) => ({ minX: b.x - b.w - 0.3, maxX: b.x + b.w + 0.3, minZ: b.z - b.d - 0.3, maxZ: b.z + b.d + 0.3 }));
-  rects.push({ minX: FOUNTAIN.x - 2.2, maxX: FOUNTAIN.x + 2.2, minZ: FOUNTAIN.z - 2.2, maxZ: FOUNTAIN.z + 2.2 });
   const t = 0.4;
-  rects.push(
-    { minX: TOWN.minX, maxX: GATE.x - GATE.half, minZ: TOWN.minZ - t, maxZ: TOWN.minZ + t },
-    { minX: GATE.x + GATE.half, maxX: TOWN.maxX, minZ: TOWN.minZ - t, maxZ: TOWN.minZ + t },
-    { minX: TOWN.minX, maxX: TOWN.maxX, minZ: TOWN.maxZ - t, maxZ: TOWN.maxZ + t },
-    { minX: TOWN.minX - t, maxX: TOWN.minX + t, minZ: TOWN.minZ, maxZ: TOWN.maxZ },
-    { minX: TOWN.maxX - t, maxX: TOWN.maxX + t, minZ: TOWN.minZ, maxZ: TOWN.maxZ },
-  );
+  for (const tw of TOWNS) {
+    const R = tw.rect;
+    rects.push(tw.obstacle);
+    // 네 변: 문이 있는 변은 문 양옆만 막는다
+    const side = (s: Gate['side'], a0: number, a1: number, fixed: number, horiz: boolean) => {
+      const cuts = tw.gates.filter((g) => g.side === s).map((g) => [g.at - g.half, g.at + g.half]).sort((a, b) => a[0] - b[0]);
+      let cur = a0;
+      for (const [c0, c1] of [...cuts, [a1, a1]]) {
+        if (c0 > cur) rects.push(horiz ? { minX: cur, maxX: c0, minZ: fixed - t, maxZ: fixed + t } : { minX: fixed - t, maxX: fixed + t, minZ: cur, maxZ: c0 });
+        cur = c1;
+      }
+    };
+    side('n', R.minX, R.maxX, R.minZ, true); side('s', R.minX, R.maxX, R.maxZ, true);
+    side('w', R.minZ, R.maxZ, R.minX, false); side('e', R.minZ, R.maxZ, R.maxX, false);
+  }
   return rects;
 }
 
@@ -203,7 +403,7 @@ function pushOutRect(pos: Vec, radius: number, r: Rect) {
 
 const WALLS = makeWalls();
 
-// 원형 충돌체를 소품·건물·울타리·맵 경계 밖으로 밀어낸다. monster=true 면 마을 전체가 벽이다.
+// 원형 충돌체를 소품·건물·울타리·맵 경계 밖으로 밀어낸다. monster=true 면 마을·야영지 전체가 벽이다.
 export function resolve(pos: Vec, radius: number, props: Prop[], monster = false) {
   for (const p of props) {
     const dx = pos.x - p.pos.x, dz = pos.z - p.pos.z;
@@ -211,10 +411,11 @@ export function resolve(pos: Vec, radius: number, props: Prop[], monster = false
     const d = Math.hypot(dx, dz), min = p.r + radius;
     if (d < min && d > 0.0001) { pos.x = p.pos.x + (dx / d) * min; pos.z = p.pos.z + (dz / d) * min; }
   }
-  if (monster) pushOutRect(pos, radius, TOWN);
+  if (monster) for (const r of SAFE_RECTS) pushOutRect(pos, radius, r);
   else if (inTown(pos, 2)) for (const w of WALLS) pushOutRect(pos, radius, w);
-  pos.x = Math.max(BOUNDS.minX + radius, Math.min(BOUNDS.maxX - radius, pos.x));
-  pos.z = Math.max(BOUNDS.minZ + radius, Math.min(BOUNDS.maxZ - radius, pos.z));
+  const b = mapOf(pos).bounds;
+  pos.x = Math.max(b.minX + radius, Math.min(b.maxX - radius, pos.x));
+  pos.z = Math.max(b.minZ + radius, Math.min(b.maxZ - radius, pos.z));
 }
 
 // 충돌 없는 장식 (뼈, 해골, 버섯, 덤불 등) — 렌더러 전용
@@ -222,11 +423,16 @@ export function makeDecor(seed = 21) {
   const rnd = seeded(seed), list: { model: string; pos: Vec; rot: number; scale: number }[] = [];
   const grave = ['skull', 'bone_A', 'bone_B', 'ribcage', 'candle_triple', 'gravemarker_A', 'gravemarker_B', 'fence_broken'];
   const forest = ['nature:mushroom_redGroup', 'nature:mushroom_tanGroup', 'nature:plant_bushDetailed', 'nature:plant_bushDetailed', 'nature:stone_tallB', 'nature:log', 'nature:stump_old'];
-  for (let i = 0; i < 380; i++) {
-    const pos = { x: BOUNDS.minX + 1 + rnd() * (BOUNDS.maxX - BOUNDS.minX - 2), z: BOUNDS.minZ + 4 + rnd() * (TOWN.minZ - 2 - BOUNDS.minZ - 4) };
-    if (onPath(pos, 2.5) || nearWaypoint(pos, 3)) continue;
-    const kinds = zoneAt(pos).id === 'forest' ? forest : grave;
-    list.push({ model: kinds[Math.floor(rnd() * kinds.length)], pos, rot: rnd() * Math.PI * 2, scale: 0.8 + rnd() * 0.5 });
+  const frost = ['nature:stone_tallB', 'nature:plant_bushDetailed', 'nature:log', 'nature:stump_old', 'skull', 'bone_A'];
+  for (const m of Object.values(MAPS)) {
+    const b = m.bounds;
+    for (let i = 0; i < 380; i++) {
+      const pos = { x: b.minX + 1 + rnd() * (b.maxX - b.minX - 2), z: b.minZ + 4 + rnd() * (m.town.rect.minZ - 2 - b.minZ - 4) };
+      if (onPath(pos, 2.5) || nearWaypoint(pos, 3) || inSafe(pos, 1) || inRect(pos, LAKE, -2)) continue;
+      const z = zoneAt(pos).id;
+      const kinds = m.snow ? frost : z === 'forest' || z === 'banditCamp' ? forest : grave;
+      list.push({ model: kinds[Math.floor(rnd() * kinds.length)], pos, rot: rnd() * Math.PI * 2, scale: 0.8 + rnd() * 0.5 });
+    }
   }
   return list;
 }

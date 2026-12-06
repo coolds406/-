@@ -9,7 +9,7 @@ import { Hud, glyph, hex } from './ui/hud';
 import { loadAll } from './render/assets';
 import { HUMAN_FILES } from './render/models';
 import { ShopUI } from './ui/shop';
-import { Inventory, SkillWindow, WaypointWindow } from './ui/panels';
+import { DialogWindow, Inventory, QuestLog, SkillWindow, WaypointWindow } from './ui/panels';
 import * as world from './core/world';
 import type { ClassDef } from './core/types';
 
@@ -25,9 +25,15 @@ const shop = new ShopUI(() => game);
 const inv = new Inventory(() => game);
 const skillWin = new SkillWindow(() => game);
 const wpWin = new WaypointWindow(() => game);
+const dlg = new DialogWindow(() => game);
+const qlog = new QuestLog(() => game);
 const resume = () => { paused = false; if (game) writeSave(game); };
-shop.onClose = resume; inv.onClose = resume; skillWin.onClose = resume; wpWin.onClose = resume;
-const anyOpen = () => shop.open || inv.open || skillWin.open || wpWin.open;
+shop.onClose = resume; inv.onClose = resume; skillWin.onClose = resume; wpWin.onClose = resume; dlg.onClose = resume; qlog.onClose = resume;
+dlg.onShop = (n) => { paused = true; shop.show(n); };
+// 대화 중 퀘스트 알림이 생기면 바로 보여 준다
+const flushEvents = () => { if (!game) return; for (const e of game.events) { scene.handle(e); hud.handle(e); } game.events.length = 0; };
+document.getElementById('dlgOpts')!.addEventListener('click', () => setTimeout(flushEvents, 0));
+const anyOpen = () => shop.open || inv.open || skillWin.open || wpWin.open || dlg.open || qlog.open;
 addEventListener('ashen:save', () => { if (game) writeSave(game); });
 
 // ───── 직업 선택 화면 ─────
@@ -47,7 +53,7 @@ function renderCards() {
 }
 
 let ready = false;
-const COMMON = [...HUMAN_FILES, 'village', 'nature', 'crypt', 'mon_minion', 'mon_rogue', 'mon_mage', 'mon_warrior', 'w_blade', 'w_axe', 'w_staff', 'w_shield', 'w_bolt',
+const COMMON = [...HUMAN_FILES, 'village', 'nature', 'crypt', 'mon_minion', 'mon_rogue', 'mon_mage', 'mon_warrior', 'wolf', 'w_blade', 'w_axe', 'w_staff', 'w_shield', 'w_bolt',
   'tree_dead_large', 'tree_dead_medium', 'tree_pine_orange_large', 'tree_pine_orange_medium', 'tree_pine_yellow_medium', 'gravestone',
   'grave_A', 'grave_B', 'grave_A_destroyed', 'pillar', 'fence_pillar_broken', 'coffin', 'post_lantern',
   'skull', 'bone_A', 'bone_B', 'ribcage', 'candle_triple', 'gravemarker_A', 'gravemarker_B', 'fence_broken'];
@@ -74,7 +80,7 @@ async function start(cls: ClassDef) {
   $('select').hidden = true;
   $('hud').hidden = false;
   paused = false;
-  hud.toast(`잿불 마을 · 안전 지대`);
+  hud.toast(`${world.zoneAt(g.player.pos).name} · 안전 지대`);
 }
 
 controls.onToggleAuto = () => {
@@ -85,6 +91,8 @@ controls.onToggleAuto = () => {
 
 $('btnRevive').addEventListener('click', () => { if (!game) return; game.revive(); scene.reviveHero(); $('dead').hidden = true; paused = false; });
 $('btnEquip').addEventListener('click', () => { if (!game || anyOpen()) return; paused = true; inv.show(); });
+$('btnQuests').addEventListener('click', () => { if (!game || anyOpen()) return; paused = true; qlog.show(); });
+$('qTrack').addEventListener('click', () => { if (!game || anyOpen()) return; paused = true; qlog.show(); });
 $('btnSkills').addEventListener('click', () => { if (!game || anyOpen()) return; paused = true; skillWin.show(); });
 // 빈 스킬 칸을 누르면 스킬 창을 연다
 for (let i = 0; i < 6; i++) $(`sk${i}`).addEventListener('click', () => { if (game && !game.skillAt(i) && !anyOpen()) { paused = true; skillWin.show(); } });
@@ -96,9 +104,10 @@ $('btnMenu').addEventListener('click', () => {
   $('select').hidden = false;
 });
 addEventListener('keydown', (e) => {
-  if (e.code === 'Escape') { if (shop.open) shop.close(); if (inv.open) inv.close(); if (skillWin.open) skillWin.close(); if (wpWin.open) wpWin.close(); }
+  if (e.code === 'Escape') { if (shop.open) shop.close(); if (inv.open) inv.close(); if (skillWin.open) skillWin.close(); if (wpWin.open) wpWin.close(); if (dlg.open) dlg.close(); if (qlog.open) qlog.close(); }
   if (!game || $('select').hidden === false) return;
   if (e.code === 'KeyI' && !shop.open && !skillWin.open && !wpWin.open) { if (inv.open) inv.close(); else { paused = true; inv.show(); } }
+  if (e.code === 'KeyJ' && !shop.open && !inv.open && !skillWin.open && !wpWin.open && !dlg.open) { if (qlog.open) qlog.close(); else { paused = true; qlog.show(); } }
   if (e.code === 'KeyK' && !shop.open && !inv.open && !wpWin.open) { if (skillWin.open) skillWin.close(); else { paused = true; skillWin.show(); } }
 });
 addEventListener('visibilitychange', () => { if (document.hidden && game) writeSave(game); });
@@ -125,7 +134,7 @@ function frame(now: number) {
       };
     }
     // 마을 NPC · 웨이포인트: 가까이 가면 대화 버튼이 뜬다
-    const npc = game.inTown ? game.nearNpc() : null;
+    const npc = game.nearNpc();
     const wp = npc ? null : game.nearWaypoint();
     scene.highlightNpc = npc?.id ?? null;
     const talk = $('btnTalk');
@@ -136,13 +145,13 @@ function frame(now: number) {
       if (input.interact) {
         paused = true;
         game.player.facing = Math.atan2(npc.pos.x - game.player.pos.x, npc.pos.z - game.player.pos.z);
-        shop.show(npc);
+        if (dlg.hasBusiness(npc)) dlg.show(npc); else shop.show(npc);
       }
     } else if (wp) {
       talk.textContent = `웨이포인트 · ${wp.name} · E`;
       if (input.interact) { paused = true; wpWin.show(); }
     }
-    if (input.portal && game.inTown) hud.toast('마을 안에서는 포탈을 열 수 없습니다.');
+    if (input.portal && world.inSafe(game.player.pos)) hud.toast('안전 지대에서는 포탈을 열 수 없습니다.');
     game.update(dt, input);
     for (const e of game.events) {
       scene.handle(e); hud.handle(e);

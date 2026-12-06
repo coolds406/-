@@ -127,9 +127,12 @@ export interface Player extends Unit {
   whirl: { t: number; next: number; every: number; s: SkillDef } | null;
   kills: number;
   dead: boolean;
+  vel: Vec;              // 실제 이동 속도 (가속·감속이 반영됨)
 }
 
-export type MonsterKind = 'minion' | 'stalker' | 'caster' | 'warden';
+export type MonsterKind = 'minion' | 'stalker' | 'caster' | 'warden'
+  | 'wolf' | 'alphaWolf' | 'bandit' | 'banditArcher' | 'banditChief'
+  | 'frostWolf' | 'raider' | 'raiderArcher' | 'wraith' | 'frostKnight' | 'frostLord';
 
 export interface Monster extends Unit {
   kind: MonsterKind;
@@ -145,6 +148,8 @@ export interface Monster extends Unit {
   slow: number;
   dot: number;           // 남은 지속 피해 (초당)
   dotT: number;
+  bossId?: string;       // 고유 보스 (world.ts BOSSES)
+  home?: Vec;            // 보스가 지키는 자리
 }
 
 export interface Projectile {
@@ -189,6 +194,7 @@ export type GameEvent =
   | { type: 'zone'; name: string; lv: [number, number]; safe: boolean }
   | { type: 'learn'; skill: SkillDef }
   | { type: 'teleport' }
+  | { type: 'quest'; kind: 'main' | 'sub' | 'hidden'; title: string; text: string; state: 'start' | 'step' | 'done' }
   | { type: 'playerDied' };
 
 export interface Input {

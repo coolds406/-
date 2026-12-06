@@ -6,11 +6,12 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import type { Game } from '../core/game';
 import type { Drop, GameEvent, Vec } from '../core/types';
 import { RARITY_COLOR } from '../core/loot';
-import { BOUNDS, BOSS_HOME, TOWN, WAYPOINTS, inTown, onPath, pathX, propType, makeDecor, zoneAt } from '../core/world';
+import { BANDIT_CAMP, BOSSES, CAMP, CAMPFIRES, LAKE, MAPS, NPCS, PASSES, TENTS, WAYPOINTS, inRect, inSafe, mapOf, npcVisible, onPath, propType, makeDecor, zoneAt, type GameMap } from '../core/world';
 import { TEX, Vfx } from './vfx';
 import { seeded } from '../core/rng';
 import { cloneProp, get } from './assets';
-import { HA, makeHero, makeMonster, MONSTER_LOOK, SKILL_ANIM, type Rig } from './models';
+import { COMBAT_IDLE, COMBO, GAIT, HA, makeHero, makeMonster, MONSTER_LOOK, SKILL_ANIM, type Rig } from './models';
+import type { HumanAnimator } from './assets';
 import { bake, buildNpcs, buildTown, label, type NpcRig, type Roof } from './town';
 
 // 지역별 분위기: 안개색, 안개 시작·끝 거리, 하늘빛 세기
@@ -19,6 +20,18 @@ const AMBIENCE: Record<string, { fog: number; near: number; far: number; hemi: n
   forest: { fog: 0x2c3830, near: 24, far: 58, hemi: 1.05, sun: 1.7 },
   grave: { fog: 0x221d26, near: 18, far: 48, hemi: 0.9, sun: 1.5 },
   crypt: { fog: 0x1a1220, near: 14, far: 42, hemi: 0.8, sun: 1.2 },
+  camp: { fog: 0x3a3a30, near: 26, far: 62, hemi: 1.1, sun: 1.8 },
+  banditCamp: { fog: 0x302a26, near: 22, far: 54, hemi: 1.0, sun: 1.6 },
+  hold: { fog: 0x8a94a8, near: 30, far: 80, hemi: 1.35, sun: 1.9 },
+  pass: { fog: 0x9aa4b4, near: 24, far: 64, hemi: 1.3, sun: 1.8 },
+  frostwood: { fog: 0x7a8698, near: 20, far: 56, hemi: 1.2, sun: 1.6 },
+  lake: { fog: 0x6a8aa8, near: 20, far: 58, hemi: 1.25, sun: 1.7 },
+  ruins: { fog: 0x4a5468, near: 16, far: 48, hemi: 1.0, sun: 1.3 },
+};
+// 서리 군주를 쓰러뜨리면 고원의 눈보라가 걷힌다
+const CLEAR_SKY: Record<string, Partial<{ fog: number; near: number; far: number }>> = {
+  pass: { fog: 0xa8b8cc, near: 34, far: 85 }, frostwood: { fog: 0x98aac0, near: 30, far: 78 }, lake: { fog: 0x98b4cc, near: 30, far: 78 }, ruins: { fog: 0x7a88a0, near: 26, far: 70 },
+  forest: { fog: 0x3a4a3a, near: 30, far: 70 }, grave: { fog: 0x2e2a32, near: 24, far: 60 }, town: { fog: 0x5a5a68, near: 36, far: 85 },
 };
 
 
@@ -49,6 +62,11 @@ export class Scene3D {
   private ash: THREE.Points;
   private camTarget = new THREE.Vector3();
   private lastHeroPos = new THREE.Vector3();
+  private heroCls: Game['player']['cls']['id'] = 'warrior';
+  private heroMo = { pitch: 0, roll: 0, speed: 0, acc: 0, combo: 0, comboT: 0 };
+  private passRubble: THREE.Object3D[] = [];
+  private fires: { pos: THREE.Vector3; flame: THREE.Sprite }[] = [];
+  private qMarks = new Map<string, THREE.Object3D>();
   private shake = 0;
   private flicker: THREE.PointLight[] = [];
   private hemi: THREE.HemisphereLight;
@@ -133,68 +151,84 @@ export class Scene3D {
   }
 
   private buildGround() {
-    const { minX, maxX, minZ, maxZ } = BOUNDS;
+    for (const m of Object.values(MAPS)) this.buildMapGround(m);
+  }
+
+  private buildMapGround(map: GameMap) {
+    const { minX, maxX, minZ, maxZ } = map.bounds;
+    const T = map.town.rect, snow = map.snow;
     const pad = 30, w = maxX - minX + pad * 2, d = maxZ - minZ + pad * 2;
     const geo = new THREE.PlaneGeometry(w, d, Math.round(w / 1.2), Math.round(d / 1.2));
     geo.rotateX(-Math.PI / 2);
     geo.translate((minX + maxX) / 2, 0, (minZ + maxZ) / 2);
-    const rnd = seeded(3), cols: number[] = [];
+    const rnd = seeded(snow ? 5 : 3), cols: number[] = [];
     const pos = geo.attributes.position;
     const C = (h: number) => new THREE.Color(h);
-    const meadow = C(0x5d6b34), meadow2 = C(0x77793e), forest = C(0x3c4a26), forest2 = C(0x4e5a2c), ash = C(0x4c4842), ash2 = C(0x5e5547);
-    const dirt = C(0x5a4430), cobble = C(0x76706a), crypt = C(0x2e2a30), tmp = new THREE.Color(), t2 = new THREE.Color();
+    // 골짜기: 풀밭 → 숲 → 잿빛 묘지 / 고원: 눈밭 → 얼어붙은 숲 → 잿빛 얼음 폐허
+    const meadow = C(snow ? 0xdde3ea : 0x5d6b34), meadow2 = C(snow ? 0xc4ccd6 : 0x77793e), forest = C(snow ? 0xc8d0da : 0x3c4a26), forest2 = C(snow ? 0xb4becc : 0x4e5a2c);
+    const ash = C(snow ? 0x8a94a4 : 0x4c4842), ash2 = C(snow ? 0x9ca6b4 : 0x5e5547);
+    const dirt = C(snow ? 0x8a8680 : 0x5a4430), cobble = C(snow ? 0x8a8a90 : 0x76706a), crypt = C(snow ? 0x5a6478 : 0x2e2a30), ice = C(0x9cc4e0), camp = C(0x6a5434);
+    const tmp = new THREE.Color(), t2 = new THREE.Color();
+    const gz = snow ? -30 : -22; // 숲 → 폐허/묘지 경계
     for (let i = 0; i < pos.count; i++) {
       const x = pos.getX(i), z = pos.getZ(i);
       const n1 = Math.sin(x * 0.11) * Math.cos(z * 0.09) * 0.5 + 0.5;
       const n2 = Math.sin(x * 0.31 + z * 0.17) * 0.5 + 0.5;
-      // 지역 색을 경계에서 부드럽게 섞는다
-      const zone = zoneAt({ x, z }).id;
-      if (zone === 'town' || z > TOWN.minZ) tmp.copy(meadow).lerp(meadow2, n1 * 0.6);
+      if (inRect({ x, z }, T) || z > T.minZ) tmp.copy(meadow).lerp(meadow2, n1 * 0.6);
       else tmp.copy(forest).lerp(forest2, n1 * 0.7);
-      const g = THREE.MathUtils.smoothstep(-z, 14, 30); // 숲 → 묘지
+      const g = THREE.MathUtils.smoothstep(-z, -gz - 8, -gz + 8);
       if (g > 0) tmp.lerp(t2.copy(ash).lerp(ash2, n1 * 0.6), g);
       const c = THREE.MathUtils.smoothstep(-z, 70, 80);
       if (c > 0) tmp.lerp(crypt, c * 0.7);
-      tmp.lerp(ash, n2 * 0.12);
+      tmp.lerp(ash, n2 * (snow ? 0.06 : 0.12));
       // 큰길
-      const pw = Math.abs(x - pathX(z));
-      if (z < TOWN.minZ + 1 && pw < 3) tmp.lerp(dirt, (1 - pw / 3) * 0.85);
+      const pw = Math.abs(x - map.pathX(z));
+      if (z < T.minZ + 1 && pw < 3) tmp.lerp(dirt, (1 - pw / 3) * 0.85);
+      if (map.roads.some((r) => inRect({ x, z }, r, 0.5))) tmp.lerp(dirt, 0.7);
+      if (!snow && (inRect({ x, z }, CAMP, 1) || inRect({ x, z }, BANDIT_CAMP, -2))) tmp.lerp(camp, 0.55 * (0.7 + n2 * 0.3));
+      if (snow && inRect({ x, z }, LAKE, -1)) tmp.lerp(ice, 0.85);
       // 마을 길과 광장
-      if (inTown({ x, z })) {
-        const plaza = Math.hypot(x, (z - 53) * 0.85);
-        const road = (Math.abs(x) < 3 && z < 75) || (Math.abs(z - 44) < 2.5 && Math.abs(x) < 34) || (Math.abs(z - 62) < 2.5 && Math.abs(x) < 34) || (Math.abs(z - 72) < 2.2 && Math.abs(x) < 30);
-        if (plaza < 12 || road) tmp.lerp(cobble, plaza < 12 ? 0.85 - (plaza / 12) * 0.25 : 0.7);
+      if (inRect({ x, z }, T)) {
+        const pl = map.town.plaza;
+        const plaza = Math.hypot(x - pl.x, (z - pl.z) * 0.85);
+        const road = snow ? Math.abs(x - pl.x) < 3 || Math.abs(z - 68) < 2.5
+          : (Math.abs(x) < 3 && z < 75) || (Math.abs(z - 44) < 2.5 && Math.abs(x) < 34) || (Math.abs(z - 62) < 2.5 && Math.abs(x) < 34) || (Math.abs(z - 72) < 2.2 && Math.abs(x) < 30);
+        const pr = snow ? 8 : 12;
+        if (plaza < pr || road) tmp.lerp(cobble, plaza < pr ? 0.85 - (plaza / pr) * 0.25 : 0.7);
       }
-      tmp.multiplyScalar(0.9 + rnd() * 0.18);
+      tmp.multiplyScalar(0.9 + rnd() * (snow ? 0.1 : 0.18));
       const out = x < minX || x > maxX || z < minZ || z > maxZ;
-      if (out) tmp.multiplyScalar(0.55);
+      if (out) tmp.multiplyScalar(snow ? 0.8 : 0.55);
       cols.push(tmp.r, tmp.g, tmp.b);
       // 맵 바깥은 언덕으로 막는다
       const ex = Math.max(minX - x, x - maxX, minZ - z, z - maxZ, 0);
-      pos.setY(i, ex > 1 ? Math.min(6, ex * 0.5) + rnd() * 1.2 : 0);
+      pos.setY(i, ex > 1 ? Math.min(snow ? 9 : 6, ex * 0.5) + rnd() * 1.2 : 0);
     }
     geo.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3));
     geo.computeVertexNormals();
-    const ground = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, flatShading: true }));
+    const ground = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: snow ? 0.8 : 1, flatShading: true }));
     ground.receiveShadow = true;
     this.scene.add(ground);
 
-    // 풀 덤불 (인스턴싱) — 마을과 숲에 많고 묘지에는 마른 풀
+    // 풀 덤불 (인스턴싱) — 고원에서는 서리 맺힌 마른 풀
     const blade = new THREE.ConeGeometry(0.07, 0.5, 3); blade.translate(0, 0.25, 0);
-    const n = 5200;
+    const n = snow ? 2200 : 5200;
     const tuft = new THREE.InstancedMesh(blade, new THREE.MeshStandardMaterial({ color: 0xffffff, flatShading: true }), n);
-    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3(), c = new THREE.Color();
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), p = new THREE.Vector3(), c = new THREE.Color();
     let k = 0;
     while (k < n) {
       const x = minX + rnd() * (maxX - minX), z = minZ + rnd() * (maxZ - minZ);
       if (onPath({ x, z }, 2.5)) continue;
-      if (inTown({ x, z }) && (Math.hypot(x, z - 53) < 13 || Math.abs(x) < 3.5 || Math.abs(z - 44) < 3 || Math.abs(z - 62) < 3 || Math.abs(z - 72) < 2.6)) continue;
+      if (snow && inRect({ x, z }, LAKE, -1)) continue;
+      const pl = map.town.plaza;
+      if (inRect({ x, z }, T) && (Math.hypot(x - pl.x, z - pl.z) < 13 || Math.abs(x - pl.x) < 3.5 || (!snow && (Math.abs(z - 44) < 3 || Math.abs(z - 62) < 3 || Math.abs(z - 72) < 2.6)))) continue;
       p.set(x, 0, z);
       q.setFromEuler(new THREE.Euler((rnd() - 0.5) * 0.7, rnd() * 6, (rnd() - 0.5) * 0.7));
-      s.set(1, 0.6 + rnd() * 1.1, 1);
-      tuft.setMatrixAt(k, m.compose(p, q, s));
-      const grave = z < -22;
-      tuft.setColorAt(k, c.setHSL(grave ? 0.1 + rnd() * 0.04 : 0.2 + rnd() * 0.06, grave ? 0.25 : 0.45, grave ? 0.3 + rnd() * 0.12 : 0.22 + rnd() * 0.14));
+      sc.set(1, 0.6 + rnd() * 1.1, 1);
+      tuft.setMatrixAt(k, m.compose(p, q, sc));
+      const grave = z < gz;
+      if (snow) tuft.setColorAt(k, c.setHSL(0.58, 0.12, 0.62 + rnd() * 0.2));
+      else tuft.setColorAt(k, c.setHSL(grave ? 0.1 + rnd() * 0.04 : 0.2 + rnd() * 0.06, grave ? 0.25 : 0.45, grave ? 0.3 + rnd() * 0.12 : 0.22 + rnd() * 0.14));
       k++;
     }
     tuft.receiveShadow = true;
@@ -204,16 +238,57 @@ export class Scene3D {
   addProps(props: Game['props']) {
     const stat = new THREE.Group();
     for (const pr of props) {
-      const t = pr.model === 'crypt' ? 6 : pr.model === 'pillar' ? 4.2 : propType(pr.model)?.h ?? 2;
+      if (pr.model === 'tent') continue;
+      const t = pr.h ?? (pr.model === 'crypt' ? 6 : pr.model === 'pillar' ? 4.2 : propType(pr.model)?.h ?? 2);
       const o = cloneProp(pr.model, t * pr.scale);
       o.position.set(pr.pos.x, 0, pr.pos.z);
       o.rotation.y = pr.rot;
+      if (pr.pos.x > 200) frostify(o);
       stat.add(o);
     }
     for (const d of makeDecor()) {
       const o = cloneProp(d.model, (DECOR_H[d.model] ?? 0.5) * d.scale);
       o.position.set(d.pos.x, 0, d.pos.z); o.rotation.y = d.rot;
+      if (d.pos.x > 200) frostify(o);
       stat.add(o);
+    }
+    // 천막: 세모 기둥 모양 천 + 기둥
+    for (const t of TENTS) {
+      // 네모뿔 천막 + 꼭대기 장대
+      const tent = new THREE.Mesh(new THREE.ConeGeometry(1.9, 2.4, 4, 1, true).translate(0, 1.2, 0),
+        new THREE.MeshStandardMaterial({ color: t.color, roughness: 0.95, flatShading: true, side: THREE.DoubleSide }));
+      tent.position.set(t.x, 0, t.z); tent.rotation.y = t.rot + Math.PI / 4;
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.6, 5).translate(0, 2.6, 0), new THREE.MeshStandardMaterial({ color: 0x4a3626 }));
+      pole.position.copy(tent.position);
+      stat.add(pole);
+      stat.add(tent);
+    }
+    // 모닥불: 통나무 + 불꽃 (불빛은 등불 조명을 빌려 쓴다)
+    for (const f of CAMPFIRES) {
+      for (let i = 0; i < 4; i++) {
+        const log = cloneProp('nature:log', 0.35);
+        log.position.set(f.x + Math.sin(i * 1.57) * 0.45, 0, f.z + Math.cos(i * 1.57) * 0.45); log.rotation.y = i * 1.57 + 0.3; log.scale.multiplyScalar(0.7);
+        stat.add(log);
+      }
+      const flame = new THREE.Sprite(new THREE.SpriteMaterial({ map: TEX.glow, color: new THREE.Color(0xff8a30).multiplyScalar(2.2), blending: THREE.AdditiveBlending, transparent: true, depthWrite: false }));
+      flame.position.set(f.x, 0.8, f.z); flame.scale.setScalar(1.8);
+      this.scene.add(flame);
+      this.fires.push({ pos: new THREE.Vector3(f.x, 0.5, f.z), flame });
+    }
+    // 고갯길: 표지판 + 길이 막혀 있을 때의 바위 더미
+    for (const ps of PASSES) {
+      const sign = label(ps.name, ps.id === 'toFrost' ? '동쪽 고갯길' : '서쪽 고갯길', '#cfe8ff', 0.8);
+      sign.position.set(ps.sign.x, 3.6, ps.sign.z);
+      this.scene.add(sign);
+      if (!ps.flag) continue;
+      const pile = new THREE.Group();
+      for (let i = 0; i < 6; i++) {
+        const r = cloneProp(i % 2 ? 'nature:rock_largeA' : 'nature:rock_tallB', 1.4 + (i % 3) * 0.5);
+        r.position.set(ps.sign.x + 3 + (i % 2) * 1.2, 0, ps.sign.z - 3 + i * 1.2); r.rotation.y = i;
+        pile.add(r);
+      }
+      this.scene.add(pile);
+      this.passRubble.push(pile);
     }
     // 웨이포인트: 돌 받침 + 빛나는 마법진
     for (const w of WAYPOINTS) {
@@ -242,7 +317,8 @@ export class Scene3D {
     this.scene.add(bake(stat));
     this.npcs = buildNpcs(this.scene);
     // 마을 등불 · 무덤 입구 횃불: 조명 2개를 가장 가까운 등불 자리로 옮겨 쓴다 (조명 수가 많으면 모바일이 느려짐)
-    this.lampSpots = [...town.lights.map(([x, z]) => new THREE.Vector3(x, 2.6, z)), new THREE.Vector3(-4, 4.5, BOSS_HOME.z + 6), new THREE.Vector3(4, 4.5, BOSS_HOME.z + 6)];
+    this.lampSpots = [...town.lights.map(([x, z]) => new THREE.Vector3(x, 2.6, z)), ...BOSSES.flatMap((b) => [new THREE.Vector3(b.home.x - 4, 4.5, b.home.z + 6), new THREE.Vector3(b.home.x + 4, 4.5, b.home.z + 6)]),
+      ...CAMPFIRES.map((f) => new THREE.Vector3(f.x, 1.4, f.z))];
     for (let i = 0; i < 2; i++) {
       const l = new THREE.PointLight(0xffa040, 0, 12, 1.8);
       l.userData.base = 5;
@@ -253,7 +329,7 @@ export class Scene3D {
   // 떠다니는 잿가루 — 지역 분위기
   private buildAsh() {
     const n = 600, arr = new Float32Array(n * 3), rnd = seeded(11);
-    for (let i = 0; i < n; i++) { arr[i * 3] = (rnd() - 0.5) * 50; arr[i * 3 + 1] = rnd() * 12; arr[i * 3 + 2] = (rnd() - 0.5) * 50; }
+    for (let i = 0; i < n; i++) { arr[i * 3] = (rnd() - 0.5) * 50; arr[i * 3 + 1] = rnd() * 18; arr[i * 3 + 2] = (rnd() - 0.5) * 50; }
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(arr, 3));
     const pts = new THREE.Points(g, new THREE.PointsMaterial({ color: 0xffa060, size: 0.08, transparent: true, opacity: 0.8, blending: THREE.AdditiveBlending, depthWrite: false }));
     this.scene.add(pts);
@@ -324,6 +400,7 @@ export class Scene3D {
   setHero(g: Game) {
     if (this.hero) this.scene.remove(this.hero.root);
     this.hero = makeHero(g.player.cls.id);
+    this.heroCls = g.player.cls.id;
     this.scene.add(this.hero.root);
     this.monsters.forEach((r) => this.scene.remove(r.root)); this.monsters.clear();
     this.corpses.forEach((r) => this.scene.remove(r.root)); this.corpses = [];
@@ -358,8 +435,14 @@ export class Scene3D {
     this.sun.position.set(this.camTarget.x - 12, 24, this.camTarget.z + 10);
     this.sun.target.position.copy(this.camTarget);
     this.torch.position.set(p.pos.x - 1, 4.5, p.pos.z + 1.5);
-    this.ash.position.set(this.camTarget.x, 0, this.camTarget.z);
-    this.ash.rotation.y = t * 0.02;
+    // 골짜기: 떠다니는 잿가루 (이야기가 끝나면 그친다) · 고원: 내리는 눈 (서리 군주가 쓰러지면 약해진다)
+    const snowy = mapOf(p.pos).snow, am = this.ash.material as THREE.PointsMaterial;
+    am.color.setHex(snowy ? 0xeef4ff : 0xffa060); am.size = snowy ? 0.13 : 0.08;
+    am.opacity = snowy ? (g.flags.has('frostLordDead') ? 0.35 : 0.9) : g.flags.has('ashEnd') ? 0 : 0.8;
+    am.blending = snowy ? THREE.NormalBlending : THREE.AdditiveBlending;
+    this.ash.visible = am.opacity > 0;
+    this.ash.position.set(this.camTarget.x, snowy ? -((t * 1.6) % 6) : 0, this.camTarget.z);
+    this.ash.rotation.y = t * (snowy ? 0.05 : 0.02);
     const pv = new THREE.Vector3(p.pos.x, 0, p.pos.z);
     const spots = [...this.lampSpots].sort((a, b) => a.distanceToSquared(pv) - b.distanceToSquared(pv));
     this.flicker.forEach((l, i) => {
@@ -370,7 +453,9 @@ export class Scene3D {
       l.intensity = l.userData.base * (1 - far) * (0.85 + Math.sin(t * 13 + i * 2) * 0.08 + Math.random() * 0.07);
     });
     // 지역 분위기를 천천히 바꾼다
-    const target = AMBIENCE[zoneAt(p.pos).id] ?? AMBIENCE.forest, k = 1 - Math.pow(0.3, dt);
+    const zid = zoneAt(p.pos).id;
+    const clear = (mapOf(p.pos).snow ? g.flags.has('frostLordDead') : g.flags.has('ashEnd')) ? CLEAR_SKY[zid] : undefined;
+    const target = { ...(AMBIENCE[zid] ?? AMBIENCE.forest), ...(clear ?? {}) }, k = 1 - Math.pow(0.3, dt);
     this.amb.near += (target.near - this.amb.near) * k; this.amb.far += (target.far - this.amb.far) * k;
     this.amb.hemi += (target.hemi - this.amb.hemi) * k; this.amb.sun += (target.sun - this.amb.sun) * k;
     this.fogColor.lerp(new THREE.Color(target.fog), k);
@@ -378,9 +463,9 @@ export class Scene3D {
     fog.color.copy(this.fogColor); (this.scene.background as THREE.Color).copy(this.fogColor);
     fog.near = this.amb.near; fog.far = this.amb.far;
     this.hemi.intensity = this.amb.hemi; this.sun.intensity = this.amb.sun;
-    this.torch.intensity = inTown(p.pos) ? 6 : 9;
+    this.torch.intensity = inSafe(p.pos) ? 6 : 9;
     // 마을 간판은 마을 근처에서만 (카메라 앞을 가리지 않게)
-    const showSigns = p.pos.z > TOWN.minZ - 1;
+    const showSigns = p.pos.z > mapOf(p.pos).town.rect.minZ - 1;
     if (showSigns !== this.signsOn) { this.signsOn = showSigns; this.scene.traverse((o) => { if (o.userData.townSign) o.visible = showSigns; }); }
     for (const r of this.roofs) {
       const b = r.b, behind = Math.abs(b.x - p.pos.x) < b.w + 3 && p.pos.z < b.z + b.d && p.pos.z > b.z - b.d - 9;
@@ -391,40 +476,75 @@ export class Scene3D {
       }
     }
     for (const n of this.npcs) {
-      const near = Math.abs(n.def.pos.x - p.pos.x) < 30 && Math.abs(n.def.pos.z - p.pos.z) < 30;
-      n.rig.root.visible = n.name.visible = n.mark.visible = near;
+      const near = Math.abs(n.def.pos.x - p.pos.x) < 30 && Math.abs(n.def.pos.z - p.pos.z) < 30 && npcVisible(n.def, g.flags);
+      const qm = near ? g.npcMark(n.def.id) : '';
+      n.rig.root.visible = n.name.visible = near;
+      n.mark.visible = near && !qm; n.qOffer.visible = qm === '!'; n.qTalk.visible = qm === '?';
       if (!near) continue;
       n.rig.anim.update(dt);
       const hl = this.highlightNpc === n.def.id;
-      n.mark.position.y = 3.3 + Math.sin(t * 3 + n.def.pos.x) * 0.1;
+      const bob = Math.sin(t * 3 + n.def.pos.x) * 0.1;
+      n.mark.position.y = 3.3 + bob;
       n.mark.material.opacity = hl ? 1 : 0.75;
       n.mark.scale.setScalar(hl ? 1.15 : 0.9).multiply(new THREE.Vector3(3.2, 1, 1));
+      for (const q of [n.qOffer, n.qTalk]) { q.position.y = 3.45 + bob * 1.5; q.scale.set(3.2 * 1.25, 1.25, 1).multiplyScalar(hl ? 1.15 : 1); }
     }
 
-    if (this.hero) {
-      const h = this.hero;
-      h.root.position.set(p.pos.x, 0, p.pos.z);
-      const speed = h.root.position.distanceTo(this.lastHeroPos) / Math.max(dt, 0.001);
-      this.lastHeroPos.copy(h.root.position);
-      h.root.rotation.y = lerpAngle(h.root.rotation.y, p.facing, 1 - Math.pow(0.00005, dt));
-      const fight = !inTown(p.pos) && g.monsters.some((m) => Math.abs(m.pos.x - p.pos.x) + Math.abs(m.pos.z - p.pos.z) < 12);
-      if (speed > 0.6) h.anim.loop(HA.run, Math.max(0.7, speed / 5.2)); else h.anim.loop(fight ? HA.combatIdle : HA.idle);
-      h.anim.update(dt);
-      const stealth = p.stealth > 0;
-      for (const m of h.mats) {
-        m.transparent = stealth; m.opacity = stealth ? 0.3 : 1;
-        m.emissive.setRGB(p.hitFlash * 0.6, p.hitFlash * 0.1 + (p.guard > 0 ? 0.12 : 0), p.guard > 0 ? 0.35 : 0);
-      }
-    }
+    if (this.hero) this.animateHero(g, dt);
     this.syncMonsters(g, dt);
     this.syncProjectiles(g);
     this.syncDrops(g.drops, t);
     this.updateCorpses(dt);
     this.syncWorldFx(g, t, dt);
+    this.syncQuestFx(g, t, dt);
     const buf = this.renderer.getDrawingBufferSize(new THREE.Vector2());
     this.vfx.update(dt, buf.y / (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2)), this.camera.quaternion);
     this.adapt();
     if (this.useBloom) this.composer.render(dt); else this.renderer.render(this.scene, this.camera);
+  }
+
+  // ───── 주인공 움직임: 실제 사람처럼 ─────
+  // · 속도에 따라 걷기/달리기/질주를 고르고, 원래 동작의 보폭 속도에 맞춰 재생해 발이 미끄러지지 않게
+  // · 몸은 정해진 속도 이상으로 홱 돌지 않고, 가속하면 앞으로 · 돌면 안쪽으로 기울어진다
+  // · 달리면서 공격하면 다리는 계속 달리고 상체만 휘두른다 (HumanAnimator)
+  private animateHero(g: Game, dt: number) {
+    const h = this.hero!, p = g.player, mo = this.heroMo, anim = h.anim as HumanAnimator;
+    h.root.position.set(p.pos.x, 0, p.pos.z);
+    this.lastHeroPos.copy(h.root.position);
+    const speed = p.dead ? 0 : Math.hypot(p.vel.x, p.vel.z);
+    const k = dt > 0 ? 1 - Math.exp(-dt * 10) : 0;
+    const acc = dt > 0 ? (speed - mo.speed) / dt : 0;
+    mo.acc += (acc - mo.acc) * k; mo.speed = speed;
+    // 몸 돌리기: 최대 회전 속도 제한 (공격 중에는 더 빠르게 몸을 튼다)
+    const before = h.root.rotation.y;
+    let d = p.facing - before;
+    while (d > Math.PI) d -= Math.PI * 2;
+    while (d < -Math.PI) d += Math.PI * 2;
+    const maxTurn = (anim.busy || p.whirl ? 22 : 11) * dt;
+    const turn = Math.max(-maxTurn, Math.min(maxTurn, d * (dt > 0 ? 1 - Math.exp(-dt * 16) : 0)));
+    h.root.rotation.y = p.whirl ? p.facing : before + turn;
+    const yawRate = dt > 0 ? turn / dt : 0;
+    // 기울기: 앞뒤(가속·속도) · 좌우(회전 × 속도)
+    const pitchT = p.dead ? 0 : Math.max(-0.12, Math.min(0.2, speed * 0.016 + mo.acc * 0.006));
+    const rollT = p.dead ? 0 : Math.max(-0.22, Math.min(0.22, -yawRate * speed * 0.012));
+    const lk = dt > 0 ? 1 - Math.exp(-dt * 7) : 0;
+    mo.pitch += (pitchT - mo.pitch) * lk; mo.roll += (rollT - mo.roll) * lk;
+    if (h.body) { h.body.rotation.x = mo.pitch; h.body.rotation.z = mo.roll; }
+    // 걸음걸이
+    const moving = speed > 0.3 && !p.dead;
+    anim.moving = moving;
+    const fight = !inSafe(p.pos) && g.monsters.some((m) => Math.abs(m.pos.x - p.pos.x) + Math.abs(m.pos.z - p.pos.z) < 12);
+    if (!moving) anim.loop(fight ? COMBAT_IDLE[p.cls.id] : HA.idle, 1, 0.3);
+    else if (speed < 2.2) anim.loop(HA.walk, Math.max(0.7, Math.min(1.8, speed / GAIT.walk)));
+    else if (speed < 6.1) anim.loop(HA.run, Math.max(0.75, Math.min(1.4, speed / GAIT.jog)));
+    else anim.loop(HA.sprint, Math.max(0.8, Math.min(1.5, speed / GAIT.sprint)));
+    mo.comboT -= dt;
+    anim.update(dt);
+    const stealth = p.stealth > 0;
+    for (const m of h.mats) {
+      m.transparent = stealth; m.opacity = stealth ? 0.3 : 1;
+      m.emissive.setRGB(p.hitFlash * 0.6, p.hitFlash * 0.1 + (p.guard > 0 ? 0.12 : 0), p.guard > 0 ? 0.35 : 0);
+    }
   }
 
   private syncMonsters(g: Game, dt: number) {
@@ -443,9 +563,29 @@ export class Scene3D {
       r.root.position.set(m.pos.x, 0, m.pos.z);
       const speed = prev.distanceTo(r.root.position) / Math.max(dt, 0.001);
       r.root.rotation.y = lerpAngle(r.root.rotation.y, m.facing, 1 - Math.pow(0.001, dt));
-      if (speed > 0.3) r.anim.loop(look.walk, look.walkSpeed * Math.max(0.6, speed / m.speed)); else r.anim.loop('Idle_Combat');
-      if (m.windup > 0 && r.windup <= 0) r.anim.play(look.attack, look.attackSpeed);
-      else if (m.hitFlash >= 0.99 && !r.anim.busy) r.anim.play('Hit_A', 1.8);
+      const startAtk = m.windup > 0 && r.windup <= 0, hit = m.hitFlash >= 0.99;
+      if (look.type === 'beast') {
+        // 늑대: 걷기·달리기 + 몸 전체로 덤벼들기 · 움찔하기
+        const sc = look.height * (m.elite ? 1.25 : 1);
+        if (speed > 2.6) r.anim.loop('Run', Math.max(0.6, speed / (sc * 5.5))); else if (speed > 0.3) r.anim.loop('Walk', Math.max(0.6, speed / (sc * 1.8))); else r.anim.loop('Survey', 1);
+        if (startAtk) r.lunge = 1;
+        if (hit) r.flinch = 1;
+        r.lunge = Math.max(0, r.lunge - dt * 2.6); r.flinch = Math.max(0, r.flinch - dt * 4);
+        const ph = r.lunge > 0 ? Math.sin((1 - r.lunge) * Math.PI) : 0;
+        if (r.body) {
+          r.body.position.z = ph * 0.7 * sc;
+          r.body.position.y = ph * 0.25 * sc;
+          r.body.rotation.x = -ph * 0.3;
+          r.body.rotation.z = Math.sin(r.flinch * Math.PI * 3) * 0.18 * r.flinch;
+        }
+      } else {
+        const idle = look.type === 'human' ? look.idle : 'Idle_Combat';
+        const walk = look.type === 'human' ? (speed > 2.4 ? look.walk : 'Walk_Loop') : look.walk;
+        const ws = look.type === 'human' ? (speed > 2.4 ? speed / GAIT.jog : speed / GAIT.walk) : look.walkSpeed * Math.max(0.6, speed / m.speed);
+        if (speed > 0.3) r.anim.loop(walk, Math.max(0.6, Math.min(1.6, ws))); else r.anim.loop(idle);
+        if (startAtk) r.anim.play(look.attack, look.attackSpeed);
+        else if (hit && !r.anim.busy) r.anim.play(look.type === 'human' ? HA.hit : 'Hit_A', 1.8);
+      }
       r.windup = m.windup;
       r.anim.update(dt);
       r.head?.scale.setScalar(0.62); // 해골 머리를 줄여 사람과 비율을 맞춘다
@@ -463,7 +603,9 @@ export class Scene3D {
       this.monsters.delete(id);
       if (this.killed.has(id)) {
         this.killed.delete(id);
-        r.anim.die('Death_C_Skeletons', 1.3);
+        if (r.type === 'kay') r.anim.die('Death_C_Skeletons', 1.3);
+        else if (r.type === 'human') r.anim.die(HA.death, 1.2);
+        else { r.anim.loop('Survey', 0); r.lunge = 0; }
         if (r.bar) r.bar.visible = false;
         for (const mat of r.mats) mat.emissive.setRGB(0, 0, 0);
         this.corpses.push(r);
@@ -471,16 +613,54 @@ export class Scene3D {
     }
   }
 
-  // 쓰러진 해골: 무너지는 동작 후 땅으로 가라앉는다
+  // 쓰러진 몬스터: 무너지는 동작(늑대는 옆으로 쓰러짐) 후 땅으로 가라앉는다
   private updateCorpses(dt: number) {
     this.corpses = this.corpses.filter((r) => {
       r.deadT += dt;
       r.anim.update(dt);
       r.head?.scale.setScalar(0.62);
+      if (r.type === 'beast' && r.body) {
+        const f = Math.min(1, r.deadT / 0.35);
+        r.body.rotation.z = f * f * Math.PI / 2; r.body.position.set(0, 0, 0); r.body.rotation.x = 0;
+      }
       if (r.deadT > 1.8) r.root.position.y -= dt * 0.6;
       if (r.deadT > 3) { this.scene.remove(r.root); return false; }
       return true;
     });
+  }
+
+  // ───── 퀘스트 표시: 채집할 것은 빛나는 구슬, 가야 할 곳은 금빛 기둥 ─────
+  private syncQuestFx(g: Game, t: number, dt: number) {
+    const p = g.player, want = new Set<string>();
+    for (const tg of g.questTargets()) {
+      if (Math.abs(tg.pos.x - p.pos.x) > 45 || Math.abs(tg.pos.z - p.pos.z) > 45) continue;
+      if (NPCS.some((n) => n.pos === tg.pos)) continue; // NPC는 머리 위 표시로 충분
+      const key = `${tg.id}:${tg.pos.x.toFixed(1)},${tg.pos.z.toFixed(1)}`;
+      want.add(key);
+      let o = this.qMarks.get(key);
+      if (!o) {
+        o = new THREE.Group();
+        const orb = new THREE.Sprite(new THREE.SpriteMaterial({ map: TEX.glow, color: new THREE.Color(0xffd860).multiplyScalar(2), blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, fog: false }));
+        orb.scale.setScalar(1.1); orb.position.y = 0.9;
+        const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.6, 9, 12, 1, true).translate(0, 4.5, 0),
+          new THREE.MeshBasicMaterial({ map: TEX.column, color: 0xffc84a, transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false }));
+        o.add(orb, beam);
+        o.position.set(tg.pos.x, 0, tg.pos.z);
+        this.scene.add(o); this.qMarks.set(key, o);
+      }
+      const orb = o.children[0] as THREE.Sprite;
+      orb.position.y = 0.9 + Math.sin(t * 3 + tg.pos.x) * 0.15;
+      if (Math.random() < dt * 6) this.vfx.glow.emit(new THREE.Vector3(tg.pos.x + (Math.random() - 0.5), 0.4, tg.pos.z + (Math.random() - 0.5)), { color: new THREE.Color(0xffd860).multiplyScalar(1.6), size: 0.22, life: 1, vel: new THREE.Vector3(0, 1.4, 0) });
+    }
+    for (const [k, o] of this.qMarks) if (!want.has(k)) { this.scene.remove(o); this.qMarks.delete(k); }
+    // 모닥불 일렁임
+    for (const f of this.fires) {
+      if (Math.abs(f.pos.x - p.pos.x) > 40 || Math.abs(f.pos.z - p.pos.z) > 40) continue;
+      f.flame.scale.setScalar(1.6 + Math.sin(t * 17 + f.pos.x) * 0.15 + Math.random() * 0.2);
+      if (Math.random() < dt * 14) this.vfx.sparks({ x: f.pos.x, z: f.pos.z }, 0xff8a30, 1, 0.4, 0.4, 2.2, 0.15, 0.8, -1);
+    }
+    // 고갯길 바위: 길이 열리면 사라진다
+    for (const r of this.passRubble) r.visible = !g.flags.has('passOpen');
   }
 
   private syncProjectiles(g: Game) {
@@ -550,8 +730,14 @@ export class Scene3D {
   handle(e: GameEvent) {
     if (e.type === 'fx') this.spawnFx(e);
     if (e.type === 'cast' && this.hero) {
-      const a = SKILL_ANIM[e.skill];
-      if (a) this.hero.anim.play(a[0], a[1]);
+      const cls = this.hero.anim as HumanAnimator, mo = this.heroMo;
+      let a = SKILL_ANIM[e.skill];
+      if (/^[wram]0$/.test(e.skill)) { // 기본 공격: 연속으로 누르면 다음 동작으로 이어진다
+        const list = COMBO[this.heroCls];
+        if (mo.comboT <= 0) mo.combo = 0;
+        a = list[mo.combo % list.length]; mo.combo++; mo.comboT = 1.1;
+      }
+      if (a) cls.play(a[0], a[1], 0.08, a[2] ?? {});
     }
     if (e.type === 'death') {
       this.killed.add(e.id);
@@ -561,7 +747,8 @@ export class Scene3D {
     }
     if (e.type === 'damage' && e.toPlayer) {
       this.shake = Math.max(this.shake, 0.2);
-      if (this.hero && !this.hero.anim.busy) this.hero.anim.play(HA.hit, 1.8);
+      // 피격: 상체만 움찔 (달리던 다리는 멈추지 않는다). 머리·가슴 중 무작위
+      if (this.hero && !this.hero.anim.busy) this.hero.anim.play(Math.random() < 0.5 ? HA.hit : 'Hit_Head', 1.5, 0.06, { upper: true });
     }
     if (e.type === 'playerDied') this.hero?.anim.die(HA.death);
     if (e.type === 'teleport') this.snap = true;
@@ -602,4 +789,20 @@ function lerpAngle(a: number, b: number, k: number) {
   while (d > Math.PI) d -= Math.PI * 2;
   while (d < -Math.PI) d += Math.PI * 2;
   return a + d * k;
+}
+
+// 고원의 소품: 눈과 서리를 덮어쓴 색으로 (재질은 원본마다 하나씩만 만들어 합치기 성능 유지)
+const frostMats = new Map<THREE.Material, THREE.Material>();
+function frostify(o: THREE.Object3D) {
+  o.traverse((c) => {
+    const m = c as THREE.Mesh;
+    if (!m.isMesh || Array.isArray(m.material)) return;
+    let f = frostMats.get(m.material);
+    if (!f) {
+      const mm = (m.material as THREE.MeshStandardMaterial).clone();
+      mm.color.lerp(new THREE.Color(0xe8f0fa), 0.55);
+      frostMats.set(m.material, mm); f = mm;
+    }
+    m.material = f;
+  });
 }
