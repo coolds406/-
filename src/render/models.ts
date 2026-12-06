@@ -134,6 +134,19 @@ export const MONSTER_LOOK: Record<MonsterKind, MonsterLook> = {
   wraith: { type: 'kay', model: 'mon_mage', height: 1.7, walk: 'Walking_D_Skeletons', walkSpeed: 1.1, attack: 'Spellcast_Shoot', attackSpeed: 1.4, weapons: [['handslot.r', 'w_staff', 1]], color: ICE },
   frostKnight: { type: 'kay', model: 'mon_warrior', height: 2.1, walk: 'Walking_D_Skeletons', walkSpeed: 1.0, attack: '1H_Melee_Attack_Chop', attackSpeed: 1.3, weapons: [['handslot.r', 'w_axe', 1.1], ['handslot.l', 'w_shield', 1]], color: ICE },
   frostLord: { type: 'kay', model: 'mon_warrior', height: 3.9, walk: 'Walking_D_Skeletons', walkSpeed: 0.9, attack: '1H_Melee_Attack_Jump_Chop', attackSpeed: 1.0, weapons: [['handslot.r', 'w_axe', 1.4], ['handslot.l', 'w_shield', 1.2]], color: 0x7ab0ff },
+  // 잿불 황무지
+  imp: { type: 'kay', model: 'mon_rogue', height: 1.25, walk: 'Running_C', walkSpeed: 1.1, attack: 'Spellcast_Shoot', attackSpeed: 1.6, weapons: [], color: 0xff6a3a },
+  hellhound: { type: 'beast', height: 1.2, color: 0x4a1a10, walkSpeed: 1.1 },
+  cultist: { type: 'human', look: bandit(0x8a2a1a, [GRIPS.axeR]), idle: 'Sword_Idle', walk: 'Jog_Fwd_Loop', attack: 'Sword_Regular_B', attackSpeed: 1.4 },
+  cultistArcher: { type: 'human', look: bandit(0x7a3020, [GRIPS.bowL], 'f', 1.72), idle: 'Pistol_Idle_Loop', walk: 'Jog_Fwd_Loop', attack: 'Pistol_Shoot', attackSpeed: 1.2 },
+  magmaGolem: { type: 'kay', model: 'mon_warrior', height: 2.7, walk: 'Walking_D_Skeletons', walkSpeed: 0.8, attack: '1H_Melee_Attack_Jump_Chop', attackSpeed: 0.9, weapons: [], color: 0xff5a1a },
+  cinderKnight: { type: 'kay', model: 'mon_warrior', height: 2.1, walk: 'Walking_D_Skeletons', walkSpeed: 1.0, attack: '1H_Melee_Attack_Chop', attackSpeed: 1.3, weapons: [['handslot.r', 'w_axe', 1.1], ['handslot.l', 'w_shield', 1]], color: 0xc85a30 },
+  cinderKing: { type: 'kay', model: 'mon_warrior', height: 4.2, walk: 'Walking_D_Skeletons', walkSpeed: 0.9, attack: '1H_Melee_Attack_Jump_Chop', attackSpeed: 1.0, weapons: [['handslot.r', 'w_axe', 1.5], ['handslot.l', 'w_shield', 1.3]], color: 0xff4a1a },
+  // 심연
+  ghoul: { type: 'kay', model: 'mon_minion', height: 1.45, walk: 'Running_C', walkSpeed: 1.2, attack: '1H_Melee_Attack_Stab', attackSpeed: 2.0, weapons: [['handslot.r', 'w_blade', 0.8]], color: 0x9ab87a },
+  shade: { type: 'kay', model: 'mon_mage', height: 1.7, walk: 'Walking_D_Skeletons', walkSpeed: 1.0, attack: 'Spellcast_Shoot', attackSpeed: 1.4, weapons: [['handslot.r', 'w_staff', 1]], color: 0x8a5aff },
+  boneArcher: { type: 'kay', model: 'mon_rogue', height: 1.55, walk: 'Walking_D_Skeletons', walkSpeed: 1.0, attack: 'Spellcast_Shoot', attackSpeed: 1.3, weapons: [['handslot.r', 'w_blade', 0.7]] },
+  depthLord: { type: 'kay', model: 'mon_warrior', height: 3.6, walk: 'Walking_D_Skeletons', walkSpeed: 0.9, attack: '1H_Melee_Attack_Jump_Chop', attackSpeed: 1.0, weapons: [['handslot.r', 'w_axe', 1.3], ['handslot.l', 'w_shield', 1.1]], color: 0x9a5aff },
 };
 export const isBeast = (k: MonsterKind) => MONSTER_LOOK[k].type === 'beast';
 

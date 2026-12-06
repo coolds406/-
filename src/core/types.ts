@@ -165,7 +165,9 @@ export interface Player extends Unit {
 
 export type MonsterKind = 'minion' | 'stalker' | 'caster' | 'warden'
   | 'wolf' | 'alphaWolf' | 'bandit' | 'banditArcher' | 'banditChief'
-  | 'frostWolf' | 'raider' | 'raiderArcher' | 'wraith' | 'frostKnight' | 'frostLord';
+  | 'frostWolf' | 'raider' | 'raiderArcher' | 'wraith' | 'frostKnight' | 'frostLord'
+  | 'imp' | 'hellhound' | 'cultist' | 'cultistArcher' | 'magmaGolem' | 'cinderKnight' | 'cinderKing'
+  | 'ghoul' | 'shade' | 'boneArcher' | 'depthLord';
 
 export interface Monster extends Unit {
   kind: MonsterKind;
@@ -232,6 +234,7 @@ export type GameEvent =
   | { type: 'learn'; skill: SkillDef }
   | { type: 'teleport' }
   | { type: 'quest'; kind: 'main' | 'sub' | 'hidden'; title: string; text: string; state: 'start' | 'step' | 'done' }
+  | { type: 'floor'; depth: number }
   | { type: 'playerDied' };
 
 export interface Input {

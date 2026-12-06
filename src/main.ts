@@ -9,7 +9,7 @@ import { Hud, glyph, hex } from './ui/hud';
 import { loadAll } from './render/assets';
 import { HUMAN_FILES } from './render/models';
 import { ShopUI } from './ui/shop';
-import { DialogWindow, Inventory, QuestLog, SkillWindow, WaypointWindow } from './ui/panels';
+import { DialogWindow, Inventory, QuestLog, SkillWindow, WaypointWindow, AbyssWindow } from './ui/panels';
 import * as world from './core/world';
 import type { ClassDef } from './core/types';
 import { sound } from './audio/sound';
@@ -27,16 +27,17 @@ const shop = new ShopUI(() => game);
 const inv = new Inventory(() => game);
 const skillWin = new SkillWindow(() => game);
 const wpWin = new WaypointWindow(() => game);
+const abyssWin = new AbyssWindow(() => game);
 const dlg = new DialogWindow(() => game);
 const qlog = new QuestLog(() => game);
 const resume = () => { paused = false; if (game) writeSave(game); };
-shop.onClose = resume; inv.onClose = resume; skillWin.onClose = resume; wpWin.onClose = resume; dlg.onClose = resume; qlog.onClose = resume;
+shop.onClose = resume; inv.onClose = resume; skillWin.onClose = resume; wpWin.onClose = resume; abyssWin.onClose = resume; dlg.onClose = resume; qlog.onClose = resume;
 dlg.onShop = (n) => { paused = true; shop.show(n); };
 // 대화 중 퀘스트 알림이 생기면 바로 보여 준다
 const flushEvents = () => { if (!game) return; for (const e of game.events) { scene.handle(e); hud.handle(e); playEvent(e, game); } game.events.length = 0; };
 document.getElementById('dlgOpts')!.addEventListener('click', () => setTimeout(flushEvents, 0));
 addEventListener('ashen:flush', () => setTimeout(flushEvents, 0));
-const anyOpen = () => shop.open || inv.open || skillWin.open || wpWin.open || dlg.open || qlog.open;
+const anyOpen = () => shop.open || inv.open || skillWin.open || wpWin.open || abyssWin.open || dlg.open || qlog.open;
 addEventListener('ashen:save', () => { if (game) writeSave(game); });
 
 // ───── 직업 선택 화면 ─────
@@ -107,7 +108,7 @@ $('btnMenu').addEventListener('click', () => {
   $('select').hidden = false;
 });
 addEventListener('keydown', (e) => {
-  if (e.code === 'Escape') { if (shop.open) shop.close(); if (inv.open) inv.close(); if (skillWin.open) skillWin.close(); if (wpWin.open) wpWin.close(); if (dlg.open) dlg.close(); if (qlog.open) qlog.close(); }
+  if (e.code === 'Escape') { if (shop.open) shop.close(); if (inv.open) inv.close(); if (skillWin.open) skillWin.close(); if (wpWin.open) wpWin.close(); if (abyssWin.open) abyssWin.close(); if (dlg.open) dlg.close(); if (qlog.open) qlog.close(); }
   if (!game || $('select').hidden === false) return;
   if (e.code === 'KeyI' && !shop.open && !skillWin.open && !wpWin.open) { if (inv.open) inv.close(); else { paused = true; inv.show(); } }
   if (e.code === 'KeyJ' && !shop.open && !inv.open && !skillWin.open && !wpWin.open && !dlg.open) { if (qlog.open) qlog.close(); else { paused = true; qlog.show(); } }
@@ -147,9 +148,10 @@ function frame(now: number) {
     // 마을 NPC · 웨이포인트: 가까이 가면 대화 버튼이 뜬다
     const npc = game.nearNpc();
     const wp = npc ? null : game.nearWaypoint();
+    const gate = !npc && !wp && game.nearAbyssGate();
     scene.highlightNpc = npc?.id ?? null;
     const talk = $('btnTalk');
-    talk.hidden = !npc && !wp;
+    talk.hidden = !npc && !wp && !gate;
     if (npc) {
       talk.textContent = `${npc.name} (${npc.title}) 대화 · E`;
       input.skills = input.skills.map(() => false);
@@ -161,6 +163,9 @@ function frame(now: number) {
     } else if (wp) {
       talk.textContent = `웨이포인트 · ${wp.name} · E`;
       if (input.interact) { paused = true; wpWin.show(); }
+    } else if (gate) {
+      talk.textContent = '심연의 문 · E';
+      if (input.interact) { paused = true; abyssWin.show(); }
     }
     if (input.portal && world.inSafe(game.player.pos)) hud.toast('안전 지대에서는 포탈을 열 수 없습니다.');
     game.update(dt, input);

@@ -2,13 +2,14 @@ import type { ClassDef, Drop, GameEvent, Input, Item, Listing, Monster, MonsterK
 import { MONSTERS } from '../data/monsters';
 import { angleDiff, angleOf, dist, fromAngle, norm, sub } from './vec';
 import { rand } from './rng';
-import { BOSSES, inRect, inSafe, inTown, levelAt, makeProps, mapOf, npcVisible, NPCS, PASSES, resolve, SPAWN_POINT, spawnCamps, WAYPOINTS, zoneAt, type BossDef, type NpcDef, type Prop, type Waypoint } from './world';
+import { ABYSS_GATES, BOSSES, MAPS, inRect, inSafe, inTown, levelAt, makeProps, mapOf, npcVisible, NPCS, PASSES, resolve, SPAWN_POINT, spawnCamps, WAYPOINTS, zoneAt, type BossDef, type NpcDef, type Prop, type Waypoint } from './world';
 import { QUESTS, questById, type ChoiceOpt, type QuestDef } from './quests';
 import { MAX_RANK, rankMult } from '../data/classes';
 import { ADV_LEVEL, branchOf, respecCost } from '../data/branches';
 import { buyPrice, enhanceCost, ENH_RATE, itemName, itemScore, itemSize, makeItem, makeSetItem, MAX_PLUS, rollRarity, RARITY_NAME, sellPrice, eff, setById, setCounts, makeRune, maxSockets } from './loot';
 import { allMods, nextRune, rollRune, runeById, runeWordOf } from './runes';
 import type { SaveData } from './save';
+import { bossFloor, dungeon, generateFloor, isSolid, setFloor } from './dungeon';
 
 export const xpToNext = (lvl: number) => Math.round(40 * Math.pow(lvl, 1.6));
 export const BAG_W = 12, BAG_H = 10;
@@ -69,6 +70,7 @@ export class Game {
       this.tracked = save.quests.tracked ?? null;
     }
     this.market = save?.listings ?? [];
+    this.abyssBest = save?.abyssBest ?? 0;
     this.recalc(true);
   }
 
@@ -208,7 +210,7 @@ export class Game {
     if (inSafe(p.pos)) return '안전 지대에서는 포탈을 열 수 없습니다.';
     const at = { x: p.pos.x + Math.sin(p.facing) * 1.8, z: p.pos.z + Math.cos(p.facing) * 1.8 };
     resolve(at, 0.8, this.props);
-    this.portal = { field: at, town: { ...mapOf(p.pos).town.portal } };
+    this.portal = { field: at, town: this.inAbyss ? { ...this.abyssHome } : { ...mapOf(p.pos).town.portal } };
     this.events.push({ type: 'fx', fx: 'portal', pos: { ...at }, radius: 1.2, color: 0x4aa0ff });
     return '';
   }
@@ -233,7 +235,56 @@ export class Game {
     }
     if (!pt) return;
     if (dist(p.pos, pt.field) < 1.1) this.teleport({ x: pt.town.x, z: pt.town.z + 2.4 });
-    else if (dist(p.pos, pt.town) < 1.1) { this.teleport({ x: pt.field.x, z: pt.field.z + 2 }); this.portal = null; }
+    else if (dist(p.pos, pt.town) < 1.1) {
+      const back = { x: pt.field.x, z: pt.field.z + 2 };
+      if (back.x < -800) { back.z = pt.field.z; resolve(back, 0.5, this.props); }
+      this.teleport(back); this.portal = null;
+      if (this.inAbyss) this.spawnFloor(); // 심연으로 돌아오면 남은 몬스터가 그대로 있다
+    }
+  }
+
+  // ───────── 심연 (무작위 던전) ─────────
+  abyssBest = 0;                     // 가장 깊이 내려간 층
+  private abyssHome: Vec = MAPS.vale.town.portal; // 나가면 돌아갈 마을 (들어온 문의 마을)
+  private floorKilled = new Set<number>();
+  get inAbyss() { return this.player.pos.x < -800; }
+  get depth() { return this.inAbyss ? dungeon()?.depth ?? 0 : 0; }
+  nearAbyssGate() { return ABYSS_GATES.some((g) => dist(g, this.player.pos) < 2.4); }
+  // 들어갈 수 있는 층: 1층, 그리고 5층 단위로 가장 깊이 간 곳까지
+  abyssFloors() { const out = [1]; for (let d = 5; d <= this.abyssBest; d += 5) out.push(d); return out; }
+  enterAbyss(depth: number) {
+    if (!this.inAbyss) this.abyssHome = { ...mapOf(this.player.pos).town.portal };
+    const f = generateFloor(depth, (Math.random() * 1e9) | 0);
+    setFloor(f);
+    this.floorKilled.clear();
+    this.portal = null;
+    this.teleport(f.start);
+    this.spawnFloor();
+    this.abyssBest = Math.max(this.abyssBest, depth);
+    this.events.push({ type: 'floor', depth }, { type: 'zone', name: `심연 ${depth}층`, lv: [f.level, f.level + 1], safe: false });
+    if (bossFloor(depth)) this.events.push({ type: 'toast', text: '심연의 감시자가 계단을 지키고 있습니다!' });
+  }
+  // 층의 몬스터를 세운다 (이미 쓰러뜨린 자리는 건너뛴다)
+  private spawnFloor() {
+    const f = dungeon();
+    if (!f) return;
+    f.spawns.forEach((s, i) => {
+      if (this.floorKilled.has(i)) return;
+      const m = this.makeMonster(s.kind, { ...s.pos }, f.level + (s.boss ? 2 : 0), s.elite);
+      m.camp = -1000 - i; m.home = { ...s.pos }; m.facing = Math.random() * Math.PI * 2;
+      if (s.boss) { m.boss = true; m.bossId = `depth${f.depth}`; const hp = Math.round(m.maxHp * (1 + f.depth * 0.08)); m.hp = m.maxHp = hp; }
+    });
+  }
+  private updateAbyss() {
+    const p = this.player, f = dungeon();
+    if (!this.inAbyss || !f || p.dead) return;
+    if (dist(p.pos, f.stairs) < 1.8) {
+      if (bossFloor(f.depth) && this.monsters.some((m) => m.bossId === `depth${f.depth}`)) {
+        if (this.passMsgT <= 0) { this.passMsgT = 3; this.events.push({ type: 'toast', text: '감시자를 쓰러뜨려야 내려갈 수 있습니다.' }); }
+        return;
+      }
+      this.enterAbyss(f.depth + 1);
+    }
   }
 
   // ───────── 메인 루프 ─────────
@@ -249,6 +300,7 @@ export class Game {
     this.updatePending(dt);
     this.updateFields(dt);
     this.updatePortals();
+    this.updateAbyss();
     if (!p.dead) this.updateQuestsWorld();
     const z = zoneAt(p.pos);
     if (z.id !== this.zone) {
@@ -652,7 +704,10 @@ export class Game {
 
   revive() {
     const p = this.player;
-    p.dead = false; p.pos = { ...(mapOf(p.pos).town.spawn ?? SPAWN_POINT) }; p.whirl = null; p.barrier = 0; p.rage = 0; p.vel = { x: 0, z: 0 };
+    // 심연에서 쓰러지면 들어온 마을에서 깨어난다
+    const home = this.inAbyss ? mapOf(this.abyssHome).town : mapOf(p.pos).town;
+    if (this.inAbyss) this.portal = null;
+    p.dead = false; p.pos = { ...(home.spawn ?? SPAWN_POINT) }; p.whirl = null; p.barrier = 0; p.rage = 0; p.vel = { x: 0, z: 0 };
     this.pending = []; this.fields = [];
     this.monsters = this.monsters.filter((m) => m.boss);
     this.campLive.clear();
@@ -665,7 +720,8 @@ export class Game {
     const p = this.player;
     this.monsters = this.monsters.filter((x) => x !== m);
     this.events.push({ type: 'death', id: m.id, pos: { ...m.pos }, boss: m.boss, kind: m.kind });
-    if (m.camp !== undefined) this.campDied(m.camp);
+    if (m.camp !== undefined && m.camp <= -1000) this.floorKilled.add(-1000 - m.camp);
+    if (m.camp !== undefined && m.camp >= 0) this.campDied(m.camp);
     p.kills++;
     if (m.boss && m.bossId) {
       this.bossCd[m.bossId] = BOSSES.find((b) => b.id === m.bossId)?.respawn ?? 150;
@@ -1333,7 +1389,7 @@ export class Game {
     const keep: Projectile[] = [];
     for (const pr of this.projectiles) {
       pr.pos.x += pr.vel.x * dt; pr.pos.z += pr.vel.z * dt; pr.life -= dt;
-      let dead = pr.life <= 0;
+      let dead = pr.life <= 0 || (pr.pos.x < -800 && isSolid(pr.pos)); // 심연: 벽에 막힌다
       if (pr.owner === 'player') {
         for (const m of [...this.monsters]) {
           if (pr.hit.has(m.id) || dist(m.pos, pr.pos) > m.radius + pr.radius) continue;

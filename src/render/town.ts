@@ -165,7 +165,11 @@ export function buildTown(scene: THREE.Scene) {
   const holdLamps: [number, number][] = [[396, 52], [404, 52.5], [381, 66], [381, 70], [394, 70], [406, 70], [394, 62], [406, 62]];
   for (const [x, z] of holdLamps) { const o = cloneProp('post_lantern', 3); o.position.set(x, 0, z); stat.add(o); }
   for (const [n, x, z, r] of [['Prop_Wagon', 410, 70, 0.4], ['Prop_Crate', 389, 66, 0.2], ['Prop_Crate', 389.8, 67.2, 1], ['Prop_Crate', 412, 82, 0.5]] as [string, number, number, number][]) put(stat, n, x, 0, z, r);
-  return { stat, roofs, lights: [...lamps.filter((_, i) => i !== 1), ...holdLamps] };
+  // 불씨 전초기지: 가로등 · 천막 대신 짐수레와 상자
+  const E = 800, emberLamps: [number, number][] = [[E - 4.5, 52.5], [E + 4.5, 52.5], [E - 18.5, 66], [E - 18.5, 74], [E - 6, 70], [E + 6, 70], [E - 6, 82], [E + 6, 82]];
+  for (const [x, z] of emberLamps) { const o = cloneProp('post_lantern', 3); o.position.set(x, 0, z); stat.add(o); }
+  for (const [n, x, z, r] of [['Prop_Wagon', E + 14, 62, 0.8], ['Prop_Crate', E - 15, 60, 0.3], ['Prop_Crate', E - 14.2, 61.2, 1.1], ['Prop_Crate', E + 15, 82, 0.5], ['Prop_Wagon', E - 15, 83, 2.6]] as [string, number, number, number][]) put(stat, n, x, 0, z, r);
+  return { stat, roofs, lights: [...lamps.filter((_, i) => i !== 1), ...holdLamps, ...emberLamps] };
 }
 
 // ───────── NPC ─────────

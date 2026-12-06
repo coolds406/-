@@ -13,6 +13,7 @@ export interface SaveData {
   skillPoints?: number;
   waypoints?: string[];
   branch?: string | null;
+  abyssBest?: number;    // 심연에서 가장 깊이 내려간 층
   quests?: { active: { id: string; step: number; n: number; got: number[] }[]; done: string[]; flags: string[]; tracked?: string | null };
 }
 
@@ -28,7 +29,7 @@ export function loadSave(c: ClassId): SaveData | undefined {
 export function writeSave(g: Game) {
   const p = g.player;
   const data: SaveData = { level: p.level, xp: p.xp, gold: p.gold, potions: p.potions, kills: p.kills, bossCounter: g.bossCounter, equip: p.equip,
-    bag: p.bag, listings: g.market.filter((l) => l.mine), ranks: p.ranks, slots: p.slots, skillPoints: p.skillPoints, waypoints: [...g.waypoints], branch: p.branch,
+    bag: p.bag, listings: g.market.filter((l) => l.mine), ranks: p.ranks, slots: p.slots, skillPoints: p.skillPoints, waypoints: [...g.waypoints], branch: p.branch, abyssBest: g.abyssBest,
     quests: { active: g.quests, done: [...g.done], flags: [...g.flags], tracked: g.tracked } };
   try { localStorage.setItem(KEY(p.cls.id), JSON.stringify(data)); } catch { /* 저장 불가 환경이면 무시 */ }
 }

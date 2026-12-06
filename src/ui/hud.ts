@@ -1,3 +1,4 @@
+import { cellCenter, dungeon, GRID } from '../core/dungeon';
 import type { Game } from '../core/game';
 import { xpToNext } from '../core/game';
 import type { ClassDef, GameEvent } from '../core/types';
@@ -5,7 +6,7 @@ import { RARITY_COLOR } from '../core/loot';
 import type { Scene3D } from '../render/scene';
 import { SLOT_COUNT } from '../core/game';
 import { iconUrl } from '../data/classes';
-import { BANDIT_CAMP, BOSSES, BUILDINGS, CAMP, CITY, CITY_BUILDINGS, inRect, LAKE, mapOf, npcVisible, NPCS, PASSES, WAYPOINTS, zoneAt, type GameMap } from '../core/world';
+import { BANDIT_CAMP, BOSSES, BUILDINGS, CAMP, CITY, CITY_BUILDINGS, inRect, LAKE, LAVA_POOLS, mapOf, npcVisible, NPCS, PASSES, WAYPOINTS, zoneAt, type GameMap } from '../core/world';
 import { KIND_NAME, questById } from '../core/quests';
 
 const $ = (id: string) => document.getElementById(id)!;
@@ -206,7 +207,25 @@ export class Hud {
       for (const w of WAYPOINTS) { if (w.map !== M.id) continue; const [a, b] = this.mapXY(w.pos.x, w.pos.z, bg); x.fillStyle = '#7ab8ff'; x.fillRect(a - 2.5, b - 2.5, 5, 5); }
       return bg;
     }
-    if (M.snow) { band(B.minZ, -30, '#4a5466'); band(-30, B.maxZ, '#8a96a8'); rect(LAKE, '#7aa8c8'); }
+    if (M.theme === 'dungeon') {
+      // 심연: 층마다 바뀌므로 그때그때 그린다 (지나갈 수 있는 칸만)
+      x.fillStyle = '#0c0a10'; x.fillRect(0, 0, bg.width, bg.height);
+      const f = dungeon();
+      if (f) {
+        for (let cy = 0; cy < GRID; cy++) for (let cx = 0; cx < GRID; cx++) {
+          if (f.solid[cy * GRID + cx]) continue;
+          const p0 = cellCenter(cx, cy), [a, b] = this.mapXY(p0.x - 1, p0.z - 1, bg), [a2, b2] = this.mapXY(p0.x + 1, p0.z + 1, bg);
+          x.fillStyle = '#4a4252'; x.fillRect(a, b, a2 - a + 0.5, b2 - b + 0.5);
+        }
+        const [sa, sb] = this.mapXY(f.stairs.x, f.stairs.z, bg);
+        x.fillStyle = '#ffd24a'; x.font = 'bold 12px sans-serif'; x.textAlign = 'center'; x.fillText('▼', sa, sb + 4);
+      }
+      return bg;
+    }
+    if (M.theme === 'ember') {
+      band(B.minZ, -45, '#2a1410'); band(-45, 0, '#3a2018'); band(0, B.maxZ, '#3a2a22');
+      for (const l of LAVA_POOLS) { const [a, b] = this.mapXY(l.x, l.z, bg), [a2] = this.mapXY(l.x + l.r, l.z, bg); x.fillStyle = '#ff6a1a'; x.beginPath(); x.arc(a, b, a2 - a, 0, 7); x.fill(); }
+    } else if (M.snow) { band(B.minZ, -30, '#4a5466'); band(-30, B.maxZ, '#8a96a8'); rect(LAKE, '#7aa8c8'); }
     else { band(B.minZ, -72, '#2a2230'); band(-72, -22, '#3a3632'); band(-22, B.maxZ, '#2c3a22'); rect(CAMP, '#5a5030'); rect(BANDIT_CAMP, '#4a3024'); }
     // 길
     x.strokeStyle = M.snow ? '#b8b0a0' : '#7a6040'; x.lineWidth = 3; x.beginPath();
@@ -215,7 +234,7 @@ export class Hud {
     for (const r of M.roads) rect(r, M.snow ? '#b8b0a0' : '#7a6040');
     // 마을
     const [tx, ty] = this.mapXY(T.minX, T.minZ, bg), [tx2, ty2] = this.mapXY(T.maxX, T.maxZ, bg);
-    x.fillStyle = M.snow ? '#a8b0bc' : '#4c5a34'; x.fillRect(tx, ty, tx2 - tx, ty2 - ty);
+    x.fillStyle = M.theme === 'ember' ? '#5a4030' : M.snow ? '#a8b0bc' : '#4c5a34'; x.fillRect(tx, ty, tx2 - tx, ty2 - ty);
     x.strokeStyle = '#c8a060'; x.lineWidth = 1.5; x.strokeRect(tx, ty, tx2 - tx, ty2 - ty);
     x.fillStyle = '#8a6a4a';
     for (const b of BUILDINGS) { if (!inRect(b, T)) continue; const [a1, b1] = this.mapXY(b.x - b.w, b.z - b.d, bg), [a2, b2] = this.mapXY(b.x + b.w, b.z + b.d, bg); x.fillRect(a1, b1, a2 - a1, b2 - b1); }
@@ -231,10 +250,11 @@ export class Hud {
     const c = $('minimap') as HTMLCanvasElement;
     const M = mapOf(g.player.pos);
     this.map = M;
-    if (!this.mapBg.has(M.id)) this.mapBg.set(M.id, this.drawBg(c, M));
+    const key = M.theme === 'dungeon' ? `dungeon:${dungeon()?.seed}` : M.id;
+    if (!this.mapBg.has(key)) this.mapBg.set(key, this.drawBg(c, M));
     const x = c.getContext('2d')!;
     x.clearRect(0, 0, c.width, c.height);
-    x.drawImage(this.mapBg.get(M.id)!, 0, 0);
+    x.drawImage(this.mapBg.get(key)!, 0, 0);
     const here = (p: { x: number; z: number }) => mapOf(p) === M;
     for (const n of NPCS) {
       if (!here(n.pos) || !npcVisible(n, g.flags)) continue;

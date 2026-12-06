@@ -8,7 +8,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import type { Game } from '../core/game';
 import type { Drop, GameEvent, Vec } from '../core/types';
 import { RARITY_COLOR } from '../core/loot';
-import { BANDIT_CAMP, BOSSES, CAMP, CAMPFIRES, LAKE, MAPS, NPCS, PASSES, TENTS, WAYPOINTS, inRect, inSafe, mapOf, npcVisible, onPath, propType, makeDecor, zoneAt, type GameMap } from '../core/world';
+import { BANDIT_CAMP, BOSSES, CAMP, CAMPFIRES, LAKE, LAVA_POOLS, MAPS, NPCS, PASSES, TENTS, WAYPOINTS, inRect, inSafe, mapOf, npcVisible, onPath, propType, makeDecor, zoneAt, type GameMap } from '../core/world';
 import { TEX, Vfx } from './vfx';
 import { seeded } from '../core/rng';
 import { cloneProp, get } from './assets';
@@ -19,6 +19,8 @@ import { bake, buildNpcs, buildTown, label, type NpcRig, type Roof } from './tow
 import { buildCity, cityGround, driveCars, type Car } from './city';
 import { flickerFlames, Gore, graveFloor, graveTorches, GroundFog, LOW_END } from './grave';
 import { MONSTERS } from '../data/monsters';
+import { buildAbyssGates, buildLava, DungeonView } from './realm';
+import { dungeon } from '../core/dungeon';
 
 // 지역별 분위기: 안개색, 안개 시작·끝 거리, 하늘빛 세기
 const AMBIENCE: Record<string, { fog: number; near: number; far: number; hemi: number; sun: number }> = {
@@ -34,6 +36,11 @@ const AMBIENCE: Record<string, { fog: number; near: number; far: number; hemi: n
   lake: { fog: 0x6a8aa8, near: 20, far: 58, hemi: 1.25, sun: 1.7 },
   ruins: { fog: 0x4a5468, near: 16, far: 48, hemi: 1.0, sun: 1.3 },
   lumen: { fog: 0x3a4660, near: 40, far: 110, hemi: 1.35, sun: 2.0 },
+  outpost: { fog: 0x3a2a24, near: 28, far: 70, hemi: 1.0, sun: 1.6 },
+  scorched: { fog: 0x3a2620, near: 22, far: 58, hemi: 0.85, sun: 1.4 },
+  lavaFields: { fog: 0x3a1e14, near: 18, far: 52, hemi: 0.7, sun: 1.1 },
+  citadel: { fog: 0x24120e, near: 15, far: 46, hemi: 0.55, sun: 0.85 },
+  abyss: { fog: 0x060408, near: 9, far: 30, hemi: 0.32, sun: 0.25 },
 };
 // 화면 마감: 비네팅 · 대비/채도 · 지역별 색조 · 체력이 낮으면 붉은 맥박
 const GRADE = {
@@ -60,6 +67,8 @@ const GRADE_TINT: Record<string, THREE.Vector3> = {
   crypt: new THREE.Vector3(1.1, 0.94, 0.82), camp: new THREE.Vector3(1.04, 1.0, 0.94), banditCamp: new THREE.Vector3(1.06, 0.98, 0.92),
   hold: new THREE.Vector3(1.0, 1.0, 1.04), pass: new THREE.Vector3(0.96, 1.0, 1.08), frostwood: new THREE.Vector3(0.95, 1.0, 1.08),
   lake: new THREE.Vector3(0.94, 1.0, 1.08), ruins: new THREE.Vector3(0.97, 0.96, 1.06), lumen: new THREE.Vector3(0.98, 1.0, 1.06),
+  outpost: new THREE.Vector3(1.06, 0.98, 0.9), scorched: new THREE.Vector3(1.08, 0.96, 0.86), lavaFields: new THREE.Vector3(1.12, 0.94, 0.8), citadel: new THREE.Vector3(1.1, 0.92, 0.82),
+  abyss: new THREE.Vector3(1.0, 0.94, 1.04),
 };
 // 서리 군주를 쓰러뜨리면 고원의 눈보라가 걷힌다
 const CLEAR_SKY: Record<string, Partial<{ fog: number; near: number; far: number }>> = {
@@ -105,6 +114,8 @@ export class Scene3D {
   private groundFog!: GroundFog;
   private gore!: Gore;
   private heroAt = new THREE.Vector3();
+  private realmMats: THREE.ShaderMaterial[] = [];
+  private dview!: DungeonView;
   private qMarks = new Map<string, THREE.Object3D>();
   private shake = 0;
   private flicker: THREE.PointLight[] = [];
@@ -159,6 +170,7 @@ export class Scene3D {
     this.vfx = new Vfx(this.scene);
     this.groundFog = new GroundFog(this.scene);
     this.gore = new Gore(this.scene);
+    this.dview = new DungeonView(this.scene);
     this.buildAuras();
     addEventListener('resize', () => this.resize());
     this.resize();
@@ -200,8 +212,9 @@ export class Scene3D {
 
   private buildMapGround(map: GameMap) {
     if (map.modern) { this.scene.add(cityGround()); return; }
+    if (map.theme === 'dungeon') return; // 심연은 층마다 따로 짓는다 (DungeonView)
     const { minX, maxX, minZ, maxZ } = map.bounds;
-    const T = map.town.rect, snow = map.snow;
+    const T = map.town.rect, snow = map.snow, ember = map.theme === 'ember';
     const pad = 30, w = maxX - minX + pad * 2, d = maxZ - minZ + pad * 2;
     const geo = new THREE.PlaneGeometry(w, d, Math.round(w / 1.2), Math.round(d / 1.2));
     geo.rotateX(-Math.PI / 2);
@@ -210,11 +223,13 @@ export class Scene3D {
     const pos = geo.attributes.position;
     const C = (h: number) => new THREE.Color(h);
     // 골짜기: 풀밭 → 숲 → 잿빛 묘지 / 고원: 눈밭 → 얼어붙은 숲 → 잿빛 얼음 폐허
-    const meadow = C(snow ? 0xdde3ea : 0x5d6b34), meadow2 = C(snow ? 0xc4ccd6 : 0x77793e), forest = C(snow ? 0xc8d0da : 0x3c4a26), forest2 = C(snow ? 0xb4becc : 0x4e5a2c);
-    const ash = C(snow ? 0x8a94a4 : 0x4c4842), ash2 = C(snow ? 0x9ca6b4 : 0x5e5547);
-    const dirt = C(snow ? 0x8a8680 : 0x5a4430), cobble = C(snow ? 0x8a8a90 : 0x76706a), crypt = C(snow ? 0x5a6478 : 0x2e2a30), ice = C(0x9cc4e0), camp = C(0x6a5434);
+    // 황무지: 그을린 흙 → 갈라진 검은 바위 → 성채의 붉은 재
+    const pick = (v: number, f: number, e: number) => C(ember ? e : snow ? f : v);
+    const meadow = pick(0x5d6b34, 0xdde3ea, 0x5a4636), meadow2 = pick(0x77793e, 0xc4ccd6, 0x6a5240), forest = pick(0x3c4a26, 0xc8d0da, 0x4a3a30), forest2 = pick(0x4e5a2c, 0xb4becc, 0x5a4434);
+    const ash = pick(0x4c4842, 0x8a94a4, 0x2e2624), ash2 = pick(0x5e5547, 0x9ca6b4, 0x3e2e28);
+    const dirt = pick(0x5a4430, 0x8a8680, 0x6a4a34), cobble = pick(0x76706a, 0x8a8a90, 0x6a625c), crypt = pick(0x2e2a30, 0x5a6478, 0x3a1410), ice = C(0x9cc4e0), camp = C(0x6a5434), lavaGlow = C(0xa8401a);
     const tmp = new THREE.Color(), t2 = new THREE.Color();
-    const gz = snow ? -30 : -22; // 숲 → 폐허/묘지 경계
+    const gz = ember ? 0 : snow ? -30 : -22; // 숲 → 폐허/묘지 경계
     for (let i = 0; i < pos.count; i++) {
       const x = pos.getX(i), z = pos.getZ(i);
       const n1 = Math.sin(x * 0.11) * Math.cos(z * 0.09) * 0.5 + 0.5;
@@ -230,8 +245,9 @@ export class Scene3D {
       const pw = Math.abs(x - map.pathX(z));
       if (z < T.minZ + 1 && pw < 3) tmp.lerp(dirt, (1 - pw / 3) * 0.85);
       if (map.roads.some((r) => inRect({ x, z }, r, 0.5))) tmp.lerp(dirt, 0.7);
-      if (!snow && (inRect({ x, z }, CAMP, 1) || inRect({ x, z }, BANDIT_CAMP, -2))) tmp.lerp(camp, 0.55 * (0.7 + n2 * 0.3));
+      if (!snow && !ember && (inRect({ x, z }, CAMP, 1) || inRect({ x, z }, BANDIT_CAMP, -2))) tmp.lerp(camp, 0.55 * (0.7 + n2 * 0.3));
       if (snow && inRect({ x, z }, LAKE, -1)) tmp.lerp(ice, 0.85);
+      if (ember) for (const l of LAVA_POOLS) { const d = Math.hypot(x - l.x, z - l.z) - l.r; if (d < 3) tmp.lerp(lavaGlow, Math.max(0, 1 - d / 3) * 0.6); }
       // 마을 길과 광장
       if (inRect({ x, z }, T)) {
         const pl = map.town.plaza;
@@ -265,7 +281,7 @@ export class Scene3D {
 
     // 풀 덤불 (인스턴싱) — 고원에서는 서리 맺힌 마른 풀
     const blade = new THREE.ConeGeometry(0.07, 0.5, 3); blade.translate(0, 0.25, 0);
-    const n = snow ? 2200 : 5200;
+    const n = ember ? 1400 : snow ? 2200 : 5200;
     const tuft = new THREE.InstancedMesh(blade, new THREE.MeshStandardMaterial({ color: 0xffffff, flatShading: true }), n);
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), p = new THREE.Vector3(), c = new THREE.Color();
     let k = 0;
@@ -280,7 +296,8 @@ export class Scene3D {
       sc.set(1, 0.6 + rnd() * 1.1, 1);
       tuft.setMatrixAt(k, m.compose(p, q, sc));
       const grave = z < gz;
-      if (snow) tuft.setColorAt(k, c.setHSL(0.58, 0.12, 0.62 + rnd() * 0.2));
+      if (ember) tuft.setColorAt(k, c.setHSL(0.06 + rnd() * 0.03, 0.3, 0.14 + rnd() * 0.1));
+      else if (snow) tuft.setColorAt(k, c.setHSL(0.58, 0.12, 0.62 + rnd() * 0.2));
       else tuft.setColorAt(k, c.setHSL(grave ? 0.1 + rnd() * 0.04 : 0.2 + rnd() * 0.06, grave ? 0.25 : 0.45, grave ? 0.3 + rnd() * 0.12 : 0.22 + rnd() * 0.14));
       k++;
     }
@@ -290,7 +307,7 @@ export class Scene3D {
     // 들꽃 (숲 풀밭) · 자갈 (길가·묘지·고원)
     const flowerGeo = new THREE.IcosahedronGeometry(0.09, 0); flowerGeo.translate(0, 0.32, 0);
     const stemGeo = new THREE.CylinderGeometry(0.012, 0.012, 0.32, 3); stemGeo.translate(0, 0.16, 0);
-    const flowerN = snow ? 0 : 1600;
+    const flowerN = snow || ember ? 0 : 1600;
     const flowers = new THREE.InstancedMesh(mergeGeos(flowerGeo, stemGeo), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.8, vertexColors: true }), Math.max(1, flowerN));
     const pebbles = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(0.16, 0), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95, flatShading: true }), 1400);
     const FLOWER = [0xe8d050, 0xd86a8a, 0xb8a8ff, 0xf0f0e0, 0xff9a4a];
@@ -299,10 +316,10 @@ export class Scene3D {
       const x = minX + rnd() * (maxX - minX), z = minZ + rnd() * (maxZ - minZ);
       const near = onPath({ x, z }, 4.2), inT = inRect({ x, z }, T, 1);
       if (inT && !near) continue;
-      if (pk < 1400 && (near || z < gz || snow) && rnd() < 0.6) {
+      if (pk < 1400 && (near || z < gz || snow || ember) && rnd() < 0.6) {
         q.setFromEuler(new THREE.Euler(rnd() * 3, rnd() * 3, rnd() * 3)); const k2 = 0.3 + rnd() * 0.8;
         pebbles.setMatrixAt(pk, m.compose(p.set(x, 0.03, z), q, sc.set(k2, k2 * 0.6, k2)));
-        pebbles.setColorAt(pk++, c.setHSL(snow ? 0.6 : 0.08, 0.08, snow ? 0.3 + rnd() * 0.15 : 0.16 + rnd() * 0.12));
+        pebbles.setColorAt(pk++, c.setHSL(snow ? 0.6 : 0.08, 0.08, snow ? 0.3 + rnd() * 0.15 : ember ? 0.08 + rnd() * 0.08 : 0.16 + rnd() * 0.12));
         continue;
       }
       if (fk < flowerN && !near && z > gz + 4 && !inT) {
@@ -324,7 +341,7 @@ export class Scene3D {
   addProps(props: Game['props']) {
     const stat = new THREE.Group();
     for (const pr of props) {
-      if (pr.model === 'tent') continue;
+      if (pr.model === 'tent' || pr.model === 'lava') continue;
       const t = pr.h ?? (pr.model === 'crypt' ? 6 : pr.model === 'pillar' ? 4.2 : propType(pr.model)?.h ?? 2);
       const o = cloneProp(pr.model, t * pr.scale);
       o.position.set(pr.pos.x, 0, pr.pos.z);
@@ -416,6 +433,11 @@ export class Scene3D {
     this.scene.add(graveFloor());
     const gt = graveTorches(this.scene);
     this.scene.add(gt.bowls); this.graveFlames = gt.flames; this.lampSpots.push(...gt.lights);
+    // 황무지 용암 · 심연의 문
+    const lava = buildLava(), gates = buildAbyssGates();
+    this.scene.add(lava.group, gates.group);
+    this.realmMats = [...lava.mats, ...gates.mats];
+    this.lampSpots.push(...lava.glow, ...gates.lights);
     for (let i = 0; i < (LOW_END ? 2 : 4); i++) {
       const l = new THREE.PointLight(0xff8a3a, 0, 14, 1.6);
       l.userData.base = 6;
@@ -540,13 +562,13 @@ export class Scene3D {
     }
     const snowy = here.snow, am = this.ash.material as THREE.PointsMaterial;
     am.color.setHex(snowy ? 0xeef4ff : 0xffa060); am.size = snowy ? 0.13 : 0.08;
-    am.opacity = here.modern ? 0 : snowy ? (g.flags.has('frostLordDead') ? 0.35 : 0.9) : g.flags.has('ashEnd') ? 0 : 0.8;
+    am.opacity = here.modern || here.theme === 'dungeon' ? 0 : here.theme === 'ember' ? 1 : snowy ? (g.flags.has('frostLordDead') ? 0.35 : 0.9) : g.flags.has('ashEnd') ? 0 : 0.8;
     am.blending = snowy ? THREE.NormalBlending : THREE.AdditiveBlending;
     this.ash.visible = am.opacity > 0;
     this.ash.position.set(this.camTarget.x, snowy ? -((t * 1.6) % 6) : 0, this.camTarget.z);
     this.ash.rotation.y = t * (snowy ? 0.05 : 0.02);
     const pv = new THREE.Vector3(p.pos.x, 0, p.pos.z);
-    const spots = [...this.lampSpots].sort((a, b) => a.distanceToSquared(pv) - b.distanceToSquared(pv));
+    const spots = [...this.lampSpots, ...(here.theme === 'dungeon' ? this.dview.torches : [])].sort((a, b) => a.distanceToSquared(pv) - b.distanceToSquared(pv));
     this.flicker.forEach((l, i) => {
       const sp = spots[i];
       if (!sp) return;
@@ -609,7 +631,9 @@ export class Scene3D {
     this.updateFlies(g, t);
     flickerFlames(this.graveFlames, t, pv);
     const zg = zoneAt(p.pos).id;
-    this.groundFog.update(t, this.camTarget, zg === 'crypt' ? 1 : zg === 'grave' ? 0.85 : 0, dt);
+    this.groundFog.update(t, this.camTarget, zg === 'crypt' ? 1 : zg === 'grave' ? 0.85 : zg === 'abyss' ? 0.55 : zg === 'citadel' ? 0.45 : 0, dt);
+    for (const m of this.realmMats) m.uniforms.time.value = t;
+    if (here.theme === 'dungeon') this.dview.update(t, pv);
     this.heroAt.copy(pv);
     this.gore.update(dt, (q, col, size) => this.vfx.smoke.emit(q.clone(), { color: col, size, life: 0.25, alpha: 0.8 }));
     this.fadeOccluders(g, dt);
@@ -975,6 +999,7 @@ export class Scene3D {
     }
     if (e.type === 'playerDied') this.hero?.anim.die(HA.death);
     if (e.type === 'teleport') this.snap = true;
+    if (e.type === 'floor') { const f = dungeon(); if (f) this.dview.build(f); }
     if (e.type === 'levelup' && this.hero) {
       const p = this.hero.root.position;
       this.vfx.heal({ x: p.x, z: p.z }, 0xffd84a, 2.5);

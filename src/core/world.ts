@@ -1,4 +1,5 @@
 import { seeded } from './rng';
+import { collideDungeon } from './dungeon';
 import type { MonsterKind, Vec } from './types';
 
 // ───────── 세계 지도 ─────────
@@ -9,7 +10,7 @@ import type { MonsterKind, Vec } from './types';
 // 화면 위쪽(북쪽)이 z 음수.
 
 export interface Rect { minX: number; maxX: number; minZ: number; maxZ: number }
-export type MapId = 'vale' | 'frost' | 'city';
+export type MapId = 'vale' | 'frost' | 'city' | 'ember' | 'dungeon';
 export interface Gate { side: 'n' | 's' | 'e' | 'w'; at: number; half: number }
 export interface TownDef { id: string; name: string; rect: Rect; gates: Gate[]; spawn: Vec; portal: Vec; obstacle: Rect; plaza: Vec }
 export interface GameMap {
@@ -17,10 +18,13 @@ export interface GameMap {
   pathX: (z: number) => number;       // 큰길 (북문에서 북쪽 끝까지)
   roads: Rect[];                      // 그 밖의 곧은 길
   modern?: boolean;                   // 현대식 도시 (울타리·풀·숲 소품 없음)
+  theme?: 'ember' | 'dungeon';        // 잿불 황무지(용암) · 심연(무작위 던전)
 }
 
 const FX = 400; // 서리송곳 고원의 x 위치
 export const CX = -400; // 루멘 시티의 x 위치
+export const EX = 800;  // 잿불 황무지의 x 위치
+export const DX = -1200; // 심연(무작위 던전)의 x 위치
 
 export const MAPS: Record<MapId, GameMap> = {
   vale: {
@@ -55,8 +59,33 @@ export const MAPS: Record<MapId, GameMap> = {
     pathX: () => CX,
     roads: [],
   },
+  // 서리 폐허 동쪽 고갯길 너머: 땅이 갈라져 용암이 흐르는 황무지 (Lv.20~30)
+  ember: {
+    id: 'ember', name: '잿불 황무지', snow: false, theme: 'ember',
+    bounds: { minX: EX - 70, maxX: EX + 70, minZ: -98, maxZ: 92 },
+    town: {
+      id: 'outpost', name: '불씨 전초기지', rect: { minX: EX - 20, maxX: EX + 20, minZ: 54, maxZ: 86 },
+      gates: [{ side: 'n', at: EX, half: 3.2 }, { side: 'w', at: 70, half: 3.2 }],
+      spawn: { x: EX, z: 74 }, portal: { x: EX + 7, z: 62 }, obstacle: { minX: EX - 1.6, maxX: EX + 1.6, minZ: 64.4, maxZ: 67.6 }, plaza: { x: EX, z: 66 },
+    },
+    pathX: (z) => EX + Math.sin(z * 0.045) * 11,
+    roads: [{ minX: EX - 70, maxX: EX - 20, minZ: 68, maxZ: 72 }],
+  },
+  // 심연: 들어갈 때마다 새로 만들어지는 층 구조 던전. 들어온 방이 '마을'(안전 지대) 노릇을 한다
+  dungeon: {
+    id: 'dungeon', name: '심연', snow: false, theme: 'dungeon',
+    bounds: { minX: DX - 62, maxX: DX + 62, minZ: -62, maxZ: 62 },
+    town: {
+      id: 'abyssGate', name: '심연 입구', rect: { minX: DX - 1, maxX: DX + 1, minZ: -1, maxZ: 1 }, gates: [],
+      spawn: { x: DX, z: 0 }, portal: { x: DX, z: 0 }, obstacle: { minX: DX, maxX: DX, minZ: 0, maxZ: 0 }, plaza: { x: DX, z: 0 },
+    },
+    pathX: () => DX,
+    roads: [],
+  },
 };
-export const mapOf = (p: Vec): GameMap => (p.x > 200 ? MAPS.frost : p.x < -200 ? MAPS.city : MAPS.vale);
+export const mapOf = (p: Vec): GameMap => (p.x > 600 ? MAPS.ember : p.x > 200 ? MAPS.frost : p.x < -800 ? MAPS.dungeon : p.x < -200 ? MAPS.city : MAPS.vale);
+// 마을·울타리·소품이 있는 바깥 지도 (도시·던전 제외)
+export const OUTDOOR = (m: GameMap) => !m.modern && m.theme !== 'dungeon';
 
 // ───────── 루멘 시티 도로망 ─────────
 // 남북 대로 3개 × 동서 거리 3개 (폭 7m). 사이사이가 건물 블록, 가운데 교차로는 광장
@@ -92,7 +121,7 @@ export const CITY_SHOPS: { id: string; label: string; pos: Vec; sign: Vec; color
   { id: 'cexchange', label: '거래소', pos: { x: CX - 7, z: 40 }, sign: { x: CX - 13, z: 37 }, color: '#d8a8ff' },
   { id: 'cinn', label: '루멘 호텔', pos: { x: CX + 4.5, z: 60 }, sign: { x: CX + 4.5, z: 64 }, color: '#ffe08a' },
 ];
-export const TOWNS = Object.values(MAPS).map((m) => m.town);
+export const TOWNS = Object.values(MAPS).filter((m) => m.theme !== 'dungeon').map((m) => m.town);
 
 // 예전 코드와의 호환용 (잿불 골짜기 기준)
 export const BOUNDS = MAPS.vale.bounds;
@@ -127,6 +156,11 @@ export const ZONES: Zone[] = [
   { id: 'pass', name: '서리 고갯길', map: 'frost', minZ: 50, maxZ: 999, lv: [10, 12], mobs: [['frostWolf', 4], ['raider', 2]] },
   { id: 'frostwood', name: '얼어붙은 숲', map: 'frost', minZ: -30, maxZ: 50, lv: [12, 16], mobs: [['frostWolf', 4], ['raider', 3], ['raiderArcher', 2], ['wraith', 1]] },
   { id: 'ruins', name: '서리 폐허', map: 'frost', minZ: -999, maxZ: -30, lv: [16, 20], mobs: [['frostKnight', 3], ['wraith', 3], ['raider', 1]] },
+  { id: 'outpost', name: '불씨 전초기지', map: 'ember', minZ: 0, maxZ: 0, rect: MAPS.ember.town.rect, lv: [0, 0], safe: true, mobs: [] },
+  { id: 'scorched', name: '그을린 평원', map: 'ember', minZ: 0, maxZ: 999, lv: [20, 23], mobs: [['hellhound', 3], ['cultist', 2], ['imp', 2]] },
+  { id: 'lavaFields', name: '용암 들판', map: 'ember', minZ: -45, maxZ: 0, lv: [23, 26], mobs: [['imp', 3], ['magmaGolem', 1], ['cultistArcher', 2]] },
+  { id: 'citadel', name: '잿빛 성채', map: 'ember', minZ: -999, maxZ: -45, lv: [26, 30], mobs: [['cinderKnight', 3], ['magmaGolem', 1], ['imp', 2]] },
+  { id: 'abyss', name: '심연', map: 'dungeon', minZ: -999, maxZ: 999, lv: [1, 99], mobs: [] },
 ];
 export const inRect = (p: Vec, r: Rect, m = 0) => p.x > r.minX - m && p.x < r.maxX + m && p.z > r.minZ - m && p.z < r.maxZ + m;
 // 어느 마을이든 마을 안인가
@@ -159,6 +193,7 @@ export const BOSSES: BossDef[] = [
   { id: 'chief', kind: 'banditChief', home: { x: 50, z: 6 }, lv: 6, wake: 18, leash: 16, respawn: 300, toast: '도적 두목 「붉은 손」 바르칸이 나타났습니다!', unless: 'banditsGone', label: '도적 두목' },
   { id: 'warden', kind: 'warden', home: { x: 0, z: -84 }, lv: 12, wake: 30, leash: 24, respawn: 300, toast: '무덤 수호자가 깨어났습니다!', label: '수호자의 무덤' },
   { id: 'frostLord', kind: 'frostLord', home: { x: FX, z: -84 }, lv: 20, wake: 30, leash: 24, respawn: 420, toast: '서리 군주가 얼음 왕좌에서 일어섭니다!', label: '얼음 왕좌' },
+  { id: 'cinderKing', kind: 'cinderKing', home: { x: EX, z: -84 }, lv: 30, wake: 30, leash: 26, respawn: 480, toast: '잿불 왕 이그니스가 불타는 왕좌에서 몸을 일으킵니다!', label: '불타는 왕좌' },
 ];
 
 // ───────── 고갯길 (두 지도를 잇는 길) ─────────
@@ -167,6 +202,8 @@ export const PASSES: Pass[] = [
   { id: 'toFrost', name: '서리송곳 고갯길', rect: { minX: 66.5, maxX: 72, minZ: -52, maxZ: -44 }, sign: { x: 65, z: -48 }, to: { x: FX - 64, z: 68 }, flag: 'passOpen',
     blocked: '무너진 바위와 얼음이 고갯길을 막고 있습니다. 길을 여는 방법을 아는 사람이 있을지도…' },
   { id: 'toVale', name: '잿불 골짜기', rect: { minX: FX - 72, maxX: FX - 66.5, minZ: 64, maxZ: 72 }, sign: { x: FX - 65, z: 68 }, to: { x: 63, z: -48 } },
+  { id: 'toEmber', name: '잿불 황무지 (Lv.20~)', rect: { minX: FX + 66.5, maxX: FX + 72, minZ: -52, maxZ: -44 }, sign: { x: FX + 65, z: -48 }, to: { x: EX - 64, z: 70 } },
+  { id: 'toFrostE', name: '서리송곳 고원', rect: { minX: EX - 72, maxX: EX - 66.5, minZ: 66, maxZ: 74 }, sign: { x: EX - 65, z: 70 }, to: { x: FX + 63, z: -48 } },
 ];
 
 // ───────── 마을 건물과 NPC ─────────
@@ -212,6 +249,9 @@ export const WAYPOINTS: Waypoint[] = [
   { id: 'frostwood', name: '얼어붙은 숲', pos: { x: fx(10) + 5, z: 10 }, map: 'frost' },
   { id: 'ruins', name: '서리 폐허', pos: { x: fx(-50) + 5, z: -50 }, map: 'frost' },
   { id: 'city', name: '루멘 시티', pos: { x: CX - 7, z: 32 }, map: 'city' },
+  { id: 'outpost', name: '불씨 전초기지', pos: { x: EX - 8, z: 62 }, map: 'ember' },
+  { id: 'lavaFields', name: '용암 들판', pos: { x: MAPS.ember.pathX(-12) + 5, z: -12 }, map: 'ember' },
+  { id: 'citadel', name: '잿빛 성채', pos: { x: MAPS.ember.pathX(-58) + 5, z: -58 }, map: 'ember' },
 ];
 export const nearWaypoint = (p: Vec, r: number) => WAYPOINTS.some((w) => Math.hypot(w.pos.x - p.x, w.pos.z - p.z) < r);
 
@@ -320,7 +360,22 @@ export const NPCS: NpcDef[] = [
   { id: 'sera2', name: '세라', title: '왕녀', shop: 'talk', pos: { x: FX + 6, z: 72 }, facing: -2.2, show: 'sealSera',
     look: { base: 'f', outfit: 'ranger', hood: false, hair: 'long', tint: 0x8a6ab0, idle: 'Idle_Talking_Loop' },
     lines: ['인장을 믿고 맡겨 줘서 고마워. 이제 내 이야기를 할 차례야.'] },
+  // 불씨 전초기지 (잿불 황무지)
+  { id: 'kira', name: '키라', title: '약초상', shop: 'potion', pos: { x: EX - 9, z: 72 }, facing: 1.4,
+    look: { base: 'f', outfit: 'peasant', hair: 'buns', tint: 0xd89a6a, idle: 'Idle_Lantern_Loop' },
+    lines: ['화상에는 잿불 이끼가 최고예요. 물약에 듬뿍 넣었어요.'] },
+  { id: 'odo', name: '오도', title: '무기상', shop: 'weapon', pos: { x: EX + 10, z: 70 }, facing: -1.6,
+    look: { base: 'm', outfit: 'ranger', hair: 'buzzed', beard: true, tint: 0x8a5a3a, idle: 'Idle_FoldArms_Loop' },
+    lines: ['용암 속에서 건진 쇠는 단단하지. 값은 비싸다.'] },
+  { id: 'dorn', name: '도른', title: '대장장이', shop: 'smith', pos: { x: EX - 12, z: 78 }, facing: 1.0,
+    look: { base: 'm', outfit: 'peasant', hair: 'buzzed', beard: true, tint: 0x6a5a4a, tool: 'hammer', idle: 'Fixing_Kneeling' },
+    lines: ['룬을 끼울 소켓이 필요하면 말해. 용암 불로 뚫어 주지.', '같은 룬 세 개를 가져오면 더 강한 룬으로 녹여 주겠네.'] },
+  { id: 'rhea', name: '레아', title: '전초기지 대장', shop: 'inn', pos: { x: EX + 3, z: 80 }, facing: Math.PI,
+    look: { base: 'f', outfit: 'ranger', hood: false, hair: 'long', tint: 0xa86a4a, tool: 'axe', idle: 'Idle_Shield_Loop' },
+    lines: ['여기가 사람이 버티는 마지막 땅이야. 북쪽 성채에는 잿불 왕이 있다.', '쉬고 가. 여기서 쓰러지면 이 막사에서 깨어날 거야.'] },
 ];
+// 심연의 문: 무작위 던전 입구 (잿불 마을 · 불씨 전초기지)
+export const ABYSS_GATES: Vec[] = [{ x: -9, z: 68 }, { x: EX + 11, z: 76 }];
 export const npcVisible = (n: NpcDef, flags: Set<string>) => (!n.show || flags.has(n.show)) && (!n.hide || !flags.has(n.hide));
 export function npcLines(n: NpcDef, flags: Set<string>) {
   return n.linesBy?.find((l) => flags.has(l.flag))?.lines ?? n.lines;
@@ -330,26 +385,26 @@ export function npcLines(n: NpcDef, flags: Set<string>) {
 export interface Prop { pos: Vec; r: number; model: string; rot: number; scale: number; h?: number }
 
 // 숲: Kenney Nature, 묘지: KayKit Halloween. h = 보이는 높이(렌더러가 맞춘다)
-type PropZone = 'forest' | 'grave' | 'frost' | 'ruin';
+type PropZone = 'forest' | 'grave' | 'frost' | 'ruin' | 'ember';
 export const PROP_TYPES: { model: string; r: number; h: number; w: number; zone: PropZone[] }[] = [
   { model: 'nature:tree_pineTallA', r: 0.6, h: 7.5, w: 4, zone: ['forest', 'frost'] },
   { model: 'nature:tree_pineTallB', r: 0.6, h: 7, w: 3, zone: ['forest', 'frost'] },
   { model: 'nature:tree_pineTallD', r: 0.6, h: 8, w: 3, zone: ['forest', 'frost'] },
   { model: 'nature:tree_simple_dark', r: 0.5, h: 5.5, w: 3, zone: ['forest'] },
   { model: 'nature:tree_thin_dark', r: 0.4, h: 6, w: 2, zone: ['forest', 'frost'] },
-  { model: 'nature:rock_largeA', r: 1.2, h: 1.0, w: 2, zone: ['forest', 'frost', 'ruin'] },
-  { model: 'nature:rock_tallB', r: 0.9, h: 2.2, w: 2, zone: ['forest', 'frost', 'ruin'] },
+  { model: 'nature:rock_largeA', r: 1.2, h: 1.0, w: 2, zone: ['forest', 'frost', 'ruin', 'ember'] },
+  { model: 'nature:rock_tallB', r: 0.9, h: 2.2, w: 2, zone: ['forest', 'frost', 'ruin', 'ember'] },
   { model: 'nature:stump_oldTall', r: 0.6, h: 1.0, w: 1, zone: ['forest'] },
   { model: 'nature:log_large', r: 0.9, h: 0.8, w: 1, zone: ['forest', 'frost'] },
-  { model: 'tree_dead_large', r: 0.6, h: 6.5, w: 3, zone: ['grave', 'ruin', 'frost'] },
-  { model: 'tree_dead_medium', r: 0.5, h: 5, w: 3, zone: ['grave', 'ruin'] },
+  { model: 'tree_dead_large', r: 0.6, h: 6.5, w: 3, zone: ['grave', 'ruin', 'frost', 'ember'] },
+  { model: 'tree_dead_medium', r: 0.5, h: 5, w: 3, zone: ['grave', 'ruin', 'ember'] },
   { model: 'tree_pine_orange_large', r: 0.7, h: 7, w: 2, zone: ['grave'] },
   { model: 'gravestone', r: 0.6, h: 1.7, w: 3, zone: ['grave'] },
   { model: 'grave_A', r: 0.8, h: 1.3, w: 2, zone: ['grave', 'ruin'] },
   { model: 'grave_B', r: 0.8, h: 1.3, w: 2, zone: ['grave'] },
-  { model: 'grave_A_destroyed', r: 0.8, h: 1.1, w: 1, zone: ['grave', 'ruin'] },
-  { model: 'pillar', r: 0.6, h: 3.2, w: 1, zone: ['grave', 'ruin', 'ruin'] },
-  { model: 'fence_pillar_broken', r: 0.5, h: 1.6, w: 1, zone: ['grave', 'ruin'] },
+  { model: 'grave_A_destroyed', r: 0.8, h: 1.1, w: 1, zone: ['grave', 'ruin', 'ember'] },
+  { model: 'pillar', r: 0.6, h: 3.2, w: 1, zone: ['grave', 'ruin', 'ruin', 'ember'] },
+  { model: 'fence_pillar_broken', r: 0.5, h: 1.6, w: 1, zone: ['grave', 'ruin', 'ember'] },
   { model: 'coffin', r: 0.8, h: 0.8, w: 1, zone: ['grave'] },
 ];
 export const propType = (m: string) => PROP_TYPES.find((t) => t.model === m);
@@ -376,6 +431,19 @@ export const GRAVE_TORCHES: Vec[] = (() => {
   for (let i = 0; i < 4; i++) out.push({ x: SPOTS.bell.x + Math.sin(i * 1.57) * 6.5, z: SPOTS.bell.z + Math.cos(i * 1.57) * 6.5 });
   out.push({ x: -7.5, z: -77 }, { x: 7.5, z: -77 }, { x: -9, z: -88 }, { x: 9, z: -88 });
   for (const [x, z] of [[-48, -30], [-22, -36], [26, -34], [48, -42], [-52, -56], [-14, -60], [22, -58], [52, -64], [-36, -70], [34, -72]]) out.push({ x, z });
+  return out;
+})();
+
+// 잿불 황무지의 용암 웅덩이 (시드로 늘 같은 자리)
+export const LAVA_POOLS: { x: number; z: number; r: number; rot: number }[] = (() => {
+  const rnd = seeded(808), out: { x: number; z: number; r: number; rot: number }[] = [], M = MAPS.ember;
+  let guard = 0;
+  while (out.length < 26 && guard++ < 3000) {
+    const r = 2.2 + rnd() * 3.8, x = M.bounds.minX + 6 + rnd() * (M.bounds.maxX - M.bounds.minX - 12), z = -92 + rnd() * 130;
+    if (Math.abs(x - M.pathX(z)) < r + 6 || Math.hypot(x - EX, z + 84) < 16) continue;
+    if (out.some((o) => Math.hypot(o.x - x, o.z - z) < o.r + r + 5)) continue;
+    out.push({ x, z, r, rot: rnd() * 6 });
+  }
   return out;
 })();
 
@@ -425,9 +493,14 @@ export function makeProps(seed = 7): Prop[] {
   }
   fill(F, 'frost', -30, 92, 210);
   fill(F, 'ruin', -98, -30, 130);
-  // 고갯길: 바위 절벽 사이의 좁은 길
+  // 잿불 황무지: 용암 웅덩이(들어갈 수 없음) + 바위·죽은 나무·무너진 기둥
+  const E = MAPS.ember;
+  for (const l of LAVA_POOLS) props.push({ pos: { x: l.x, z: l.z }, r: l.r * 0.82, model: 'lava', rot: l.rot, scale: l.r });
+  fill(E, 'ember', -96, E.town.rect.minZ - 3, 220);
+  // 고갯길: 바위 절벽 사이의 좁은 길 (표지판에서 지도 안쪽으로)
   for (const ps of PASSES) for (const s of [-1, 1]) for (let k = 0; k < 3; k++) {
-    props.push({ pos: { x: ps.sign.x + (ps.id === 'toFrost' ? 2 + k * 1.6 : -2 - k * 1.6), z: ps.sign.z + s * (5 + k * 0.8) }, r: 1.3, model: 'nature:rock_tallB', rot: k + s, scale: 1.6 + k * 0.3 });
+    const b = mapOf(ps.sign).bounds, inward = ps.sign.x < (b.minX + b.maxX) / 2 ? 1 : -1;
+    props.push({ pos: { x: ps.sign.x - inward * (2 + k * 1.6), z: ps.sign.z + s * (5 + k * 0.8) }, r: 1.3, model: 'nature:rock_tallB', rot: k + s, scale: 1.6 + k * 0.3 });
   }
   // 야영지·도적 소굴 천막과 상자
   for (const t of TENTS) props.push({ pos: { x: t.x, z: t.z }, r: 1.6, model: 'tent', rot: t.rot, scale: 1, h: 2.4 });
@@ -440,7 +513,7 @@ export const TENTS: Tent[] = [
   { x: 41, z: 0, rot: 0.6, color: 0x5a2a22 }, { x: 56, z: 1, rot: -0.7, color: 0x4a2a2a }, { x: 42, z: 13, rot: 2.6, color: 0x5a3a2a }, { x: 57, z: 13, rot: -2.4, color: 0x4a2a22 },
 ];
 const CRATES: [number, number, number][] = [[-40, 7, 0.3], [-39.2, 6.3, 0.9], [47, -2, 0.2], [48, -1, 0.7], [53, 15, 0.4], [44, 8, 1.1]];
-export const CAMPFIRES: Vec[] = [{ x: -42, z: 11 }, { x: 49, z: 7 }, { x: FX, z: 66 }];
+export const CAMPFIRES: Vec[] = [{ x: -42, z: 11 }, { x: 49, z: 7 }, { x: FX, z: 66 }, { x: EX, z: 66 }];
 
 // 충돌용 사각형: 건물 + 울타리 (문만 열려 있음) + 광장 장식
 export function makeWalls(): Rect[] {
@@ -486,6 +559,7 @@ export function resolve(pos: Vec, radius: number, props: Prop[], monster = false
     const d = Math.hypot(dx, dz), min = p.r + radius;
     if (d < min && d > 0.0001) { pos.x = p.pos.x + (dx / d) * min; pos.z = p.pos.z + (dz / d) * min; }
   }
+  if (pos.x < -800) { collideDungeon(pos, radius); return; } // 심연: 벽 칸만 본다
   if (monster) for (const r of SAFE_RECTS) pushOutRect(pos, radius, r);
   else if (inTown(pos, 2)) for (const w of WALLS) pushOutRect(pos, radius, w);
   const b = mapOf(pos).bounds;
@@ -499,14 +573,15 @@ export function makeDecor(seed = 21) {
   const grave = ['skull', 'bone_A', 'bone_B', 'ribcage', 'candle_triple', 'gravemarker_A', 'gravemarker_B', 'fence_broken'];
   const forest = ['nature:mushroom_redGroup', 'nature:mushroom_tanGroup', 'nature:plant_bushDetailed', 'nature:plant_bushDetailed', 'nature:stone_tallB', 'nature:log', 'nature:stump_old'];
   const frost = ['nature:stone_tallB', 'nature:plant_bushDetailed', 'nature:log', 'nature:stump_old', 'skull', 'bone_A'];
+  const ember = ['skull', 'bone_A', 'bone_B', 'ribcage', 'nature:stone_tallB', 'gravemarker_B', 'candle_triple'];
   for (const m of Object.values(MAPS)) {
-    if (m.modern) continue;
+    if (!OUTDOOR(m)) continue;
     const b = m.bounds;
     for (let i = 0; i < 380; i++) {
       const pos = { x: b.minX + 1 + rnd() * (b.maxX - b.minX - 2), z: b.minZ + 4 + rnd() * (m.town.rect.minZ - 2 - b.minZ - 4) };
-      if (onPath(pos, 2.5) || nearWaypoint(pos, 3) || inSafe(pos, 1) || inRect(pos, LAKE, -2)) continue;
+      if (onPath(pos, 2.5) || nearWaypoint(pos, 3) || inSafe(pos, 1) || inRect(pos, LAKE, -2) || LAVA_POOLS.some((l) => Math.hypot(l.x - pos.x, l.z - pos.z) < l.r + 0.5)) continue;
       const z = zoneAt(pos).id;
-      const kinds = m.snow ? frost : z === 'forest' || z === 'banditCamp' ? forest : grave;
+      const kinds = m.theme === 'ember' ? ember : m.snow ? frost : z === 'forest' || z === 'banditCamp' ? forest : grave;
       list.push({ model: kinds[Math.floor(rnd() * kinds.length)], pos, rot: rnd() * Math.PI * 2, scale: 0.8 + rnd() * 0.5 });
     }
   }
@@ -556,6 +631,13 @@ export const TERRITORIES: Territory[] = [
     packs: [[['wraith', 1, 3]]], respawn: 120 },
   { id: 'ruins', name: '서리 폐허', map: 'frost', rect: { minX: Fx.minX, maxX: Fx.maxX, minZ: -96, maxZ: -30 }, spacing: 16, fill: 0.85,
     packs: [[['frostKnight', 1, 2], ['wraith', 1, 1]], [['frostKnight', 2, 2]], [['wraith', 2, 3]]], respawn: 120 },
+  // 잿불 황무지
+  { id: 'scorched', name: '그을린 평원', map: 'ember', rect: { minX: EX - 68, maxX: EX + 68, minZ: 0, maxZ: 52 }, spacing: 16, fill: 0.85,
+    packs: [[['hellhound', 2, 4]], [['cultist', 2, 2], ['cultistArcher', 1, 1]], [['imp', 2, 3]]], respawn: 110 },
+  { id: 'lavaFields', name: '용암 들판', map: 'ember', rect: { minX: EX - 68, maxX: EX + 68, minZ: -45, maxZ: 0 }, spacing: 16, fill: 0.85,
+    packs: [[['imp', 2, 3], ['magmaGolem', 0, 1]], [['magmaGolem', 1, 1], ['hellhound', 1, 2]], [['cultistArcher', 2, 2], ['cultist', 1, 1]]], respawn: 120 },
+  { id: 'citadel', name: '잿빛 성채', map: 'ember', rect: { minX: EX - 68, maxX: EX + 68, minZ: -96, maxZ: -45 }, spacing: 15, fill: 0.9,
+    packs: [[['cinderKnight', 2, 3]], [['cinderKnight', 1, 2], ['imp', 1, 2]], [['magmaGolem', 1, 2]]], respawn: 130 },
 ];
 
 export interface SpawnCamp { id: number; pos: Vec; terr: Territory; pack: PackSlot[]; alt?: PackSlot[] }
@@ -574,6 +656,7 @@ export function spawnCamps(): SpawnCamp[] {
       const pos = { x: x + (rnd() - 0.5) * s * 0.6, z: z + (rnd() - 0.5) * s * 0.6 };
       if (!inRect(pos, r) || blocked(pos)) continue;
       if (t.id !== 'lake' && inRect(pos, LAKE, 2)) continue;
+      if (LAVA_POOLS.some((l) => Math.hypot(l.x - pos.x, l.z - pos.z) < l.r + 3)) continue;
       const pick = <T,>(a: T[]) => a[Math.floor(rnd() * a.length)];
       out.push({ id: out.length, pos, terr: t, pack: pick(t.packs), alt: t.alt ? pick(t.alt) : undefined });
     }

@@ -13,7 +13,7 @@ import { TEX } from './vfx';
 export const LOW_END = typeof matchMedia !== 'undefined' && (matchMedia('(pointer: coarse)').matches || innerWidth < 900);
 
 // ───── 석판 질감 (색 + 요철) ─────
-function flagstone(size = 1024) {
+export function flagstone(size = 1024) {
   const col = document.createElement('canvas'), bump = document.createElement('canvas');
   col.width = col.height = bump.width = bump.height = size;
   const c = col.getContext('2d')!, b = bump.getContext('2d')!, rnd = seeded(66);

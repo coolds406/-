@@ -456,3 +456,26 @@ export class QuestLog {
     $('qList').innerHTML = rows.join('') || '<p>아직 퀘스트가 없습니다.</p>';
   }
 }
+
+// ───────── 심연의 문 (무작위 던전 입구) ─────────
+export class AbyssWindow {
+  onClose = () => {};
+  constructor(private game: () => Game | null) {
+    $('btnCloseAbyss').addEventListener('click', () => this.close());
+    $('abyssList').addEventListener('click', (e) => {
+      const b = (e.target as HTMLElement).closest('button'), g = this.game();
+      if (!b?.dataset.floor || !g) return;
+      this.close();
+      g.enterAbyss(Number(b.dataset.floor));
+    });
+  }
+  get open() { return !$('abyssWin').hidden; }
+  show() {
+    const g = this.game();
+    if (!g) return;
+    $('abyssList').innerHTML = g.abyssFloors().map((d) => `<div class="item"><b style="color:#c8a0ff">심연 ${d}층</b><div class="btns"><button data-floor="${d}">내려가기</button></div>
+      <small>몬스터 Lv.${1 + d * 2}${d % 5 === 0 ? ' · 감시자' : ''}</small></div>`).join('') + `<small class="empty">가장 깊이 간 곳: ${g.abyssBest ? `${g.abyssBest}층` : '없음'} · 5층마다 그 층부터 다시 시작할 수 있습니다</small>`;
+    $('abyssWin').hidden = false;
+  }
+  close() { $('abyssWin').hidden = true; this.onClose(); }
+}

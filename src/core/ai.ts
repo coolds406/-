@@ -1,3 +1,4 @@
+import { dungeon, stepToward } from './dungeon';
 import type { Game } from './game';
 import type { Input, SkillDef } from './types';
 import { SLOT_COUNT } from './game';
@@ -60,10 +61,19 @@ export function autoInput(g: Game, dt: number): Input {
     // 레벨에 맞는 사냥터로 이동한 뒤 그 근처를 돌아다닌다 (길이 열렸고 충분히 강하면 고원으로)
     const M = mapOf(p.pos);
     if (M.modern) { input.move = { x: 0, z: 0 }; return input; } // 도시에는 사냥터가 없다
+    // 심연: 계단을 향해 벽을 돌아서 간다
+    if (M.theme === 'dungeon') {
+      const f = dungeon(), st = f && stepToward(p.pos, f.stairs);
+      input.move = st ? norm(sub(st, p.pos)) : { x: 0, z: 0 };
+      return input;
+    }
     let goal: { x: number; z: number };
+    const toEmber = PASSES.find((x) => x.id === 'toEmber')!;
     if (M.id === 'vale' && p.level >= 12 && g.flags.has('passOpen')) { const ps = PASSES[0]; goal = { x: ps.rect.maxX, z: (ps.rect.minZ + ps.rect.maxZ) / 2 }; }
+    else if (M.id === 'frost' && p.level >= 21) goal = { x: toEmber.rect.maxX, z: (toEmber.rect.minZ + toEmber.rect.maxZ) / 2 };
     else {
-      const goalZ = M.id === 'frost' ? (p.level >= 17 ? -50 : p.level >= 13 ? 0 : 40) : p.level >= 9 ? -60 : p.level >= 5 ? -40 : 8;
+      const goalZ = M.id === 'ember' ? (p.level >= 27 ? -60 : p.level >= 24 ? -20 : 30)
+        : M.id === 'frost' ? (p.level >= 17 ? -50 : p.level >= 13 ? 0 : 40) : p.level >= 9 ? -60 : p.level >= 5 ? -40 : 8;
       goal = { x: M.pathX(goalZ), z: goalZ };
     }
     wanderT -= dt;
