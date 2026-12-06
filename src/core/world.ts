@@ -375,7 +375,7 @@ export const NPCS: NpcDef[] = [
     lines: ['여기가 사람이 버티는 마지막 땅이야. 북쪽 성채에는 잿불 왕이 있다.', '쉬고 가. 여기서 쓰러지면 이 막사에서 깨어날 거야.'] },
 ];
 // 심연의 문: 무작위 던전 입구 (잿불 마을 · 불씨 전초기지)
-export const ABYSS_GATES: Vec[] = [{ x: -9, z: 68 }, { x: EX + 11, z: 76 }];
+export const ABYSS_GATES: Vec[] = [{ x: -25, z: 70 }, { x: EX + 11, z: 76 }];
 export const npcVisible = (n: NpcDef, flags: Set<string>) => (!n.show || flags.has(n.show)) && (!n.hide || !flags.has(n.hide));
 export function npcLines(n: NpcDef, flags: Set<string>) {
   return n.linesBy?.find((l) => flags.has(l.flag))?.lines ?? n.lines;

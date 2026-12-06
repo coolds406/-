@@ -38,9 +38,9 @@ const AMBIENCE: Record<string, { fog: number; near: number; far: number; hemi: n
   lumen: { fog: 0x3a4660, near: 40, far: 110, hemi: 1.35, sun: 2.0 },
   outpost: { fog: 0x3a2a24, near: 28, far: 70, hemi: 1.0, sun: 1.6 },
   scorched: { fog: 0x3a2620, near: 22, far: 58, hemi: 0.85, sun: 1.4 },
-  lavaFields: { fog: 0x3a1e14, near: 18, far: 52, hemi: 0.7, sun: 1.1 },
-  citadel: { fog: 0x24120e, near: 15, far: 46, hemi: 0.55, sun: 0.85 },
-  abyss: { fog: 0x060408, near: 9, far: 30, hemi: 0.32, sun: 0.25 },
+  lavaFields: { fog: 0x3a1e14, near: 20, far: 56, hemi: 0.85, sun: 1.3 },
+  citadel: { fog: 0x2a1610, near: 17, far: 50, hemi: 0.72, sun: 1.05 },
+  abyss: { fog: 0x0a070c, near: 11, far: 34, hemi: 0.5, sun: 0.4 },
 };
 // 화면 마감: 비네팅 · 대비/채도 · 지역별 색조 · 체력이 낮으면 붉은 맥박
 const GRADE = {
@@ -247,7 +247,7 @@ export class Scene3D {
       if (map.roads.some((r) => inRect({ x, z }, r, 0.5))) tmp.lerp(dirt, 0.7);
       if (!snow && !ember && (inRect({ x, z }, CAMP, 1) || inRect({ x, z }, BANDIT_CAMP, -2))) tmp.lerp(camp, 0.55 * (0.7 + n2 * 0.3));
       if (snow && inRect({ x, z }, LAKE, -1)) tmp.lerp(ice, 0.85);
-      if (ember) for (const l of LAVA_POOLS) { const d = Math.hypot(x - l.x, z - l.z) - l.r; if (d < 3) tmp.lerp(lavaGlow, Math.max(0, 1 - d / 3) * 0.6); }
+      if (ember) for (const l of LAVA_POOLS) { const d = Math.hypot(x - l.x, z - l.z) - l.r; if (d < 2.2) tmp.lerp(lavaGlow, Math.max(0, 1 - d / 2.2) * 0.45); }
       // 마을 길과 광장
       if (inRect({ x, z }, T)) {
         const pl = map.town.plaza;
@@ -270,6 +270,7 @@ export class Scene3D {
     for (let i = 0; i < pos.count; i++) if (pos.getY(i) === 0) {
       const x = pos.getX(i), z = pos.getZ(i);
       if (onPath({ x, z }, 3) || inRect({ x, z }, T, 1)) continue;
+      if (ember && LAVA_POOLS.some((l) => Math.hypot(x - l.x, z - l.z) < l.r * 1.25)) { pos.setY(i, -0.12); continue; } // 용암이 땅에 묻히지 않게 웅덩이는 살짝 파낸다
       pos.setY(i, (Math.sin(x * 0.7 + z * 0.3) * Math.cos(z * 0.55 - x * 0.2) + 1) * 0.07);
     }
     geo.computeVertexNormals();

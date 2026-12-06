@@ -72,7 +72,7 @@ export function buildLava() {
     fragmentShader: LAVA_FRAG,
   });
   mats.push(mat);
-  const crust = new THREE.MeshStandardMaterial({ color: 0x1a1210, roughness: 0.95 });
+  const crust = new THREE.MeshStandardMaterial({ color: 0x2a1c16, roughness: 0.95 });
   const rnd = seeded(5);
   const geos: THREE.BufferGeometry[] = [], rims: THREE.BufferGeometry[] = [];
   for (const l of LAVA_POOLS) {
@@ -81,7 +81,7 @@ export function buildLava() {
     const k = [rnd() * 6, rnd() * 6];
     for (let i = 1; i < pos.count; i++) { const x = pos.getX(i), z = pos.getZ(i), a = Math.atan2(z, x), s = 1 + Math.sin(a * 3 + k[0]) * 0.12 + Math.sin(a * 5 + k[1]) * 0.07; pos.setXYZ(i, x * s, 0, z * s); }
     g.translate(l.x, 0.06, l.z); geos.push(g);
-    const rim = new THREE.TorusGeometry(l.r * 1.02, 0.35, 5, 28).rotateX(Math.PI / 2);
+    const rim = new THREE.TorusGeometry(l.r * 1.02, 0.24, 5, 28).rotateX(Math.PI / 2);
     rim.scale(1, 0.5, 1); rim.translate(l.x, 0.08, l.z); rims.push(rim);
   }
   if (geos.length) {
@@ -131,7 +131,7 @@ export class DungeonView {
   constructor(scene: THREE.Scene) {
     const w = stoneWall(LOW_END ? 256 : 512), f = flagstone(LOW_END ? 512 : 1024);
     w.map.repeat.set(1, 1.5); w.bump.repeat.set(1, 1.5);
-    this.wallMat = new THREE.MeshStandardMaterial({ map: w.map, bumpMap: w.bump, bumpScale: 3, roughness: 0.92, color: 0xb8aca0 });
+    this.wallMat = new THREE.MeshStandardMaterial({ map: w.map, bumpMap: w.bump, bumpScale: 3, roughness: 0.92, color: 0xe0d4c4 });
     // 주인공 앞(카메라 쪽) 벽은 체크무늬로 뚫어서 안이 보이게
     this.wallMat.onBeforeCompile = (sh) => {
       sh.uniforms.hero = this.cut.hero;
@@ -172,17 +172,17 @@ export class DungeonView {
         const h = 3 + rnd() * 0.5;
         boxes.push(new THREE.BoxGeometry(CELL, h, CELL).translate(p.x, h / 2, p.z));
         // 횃불: 바닥 쪽을 향한 벽면에 가끔
-        if (rnd() < 0.05) {
+        if (rnd() < 0.09) {
           const dir = !solid(x, y + 1) ? [0, 1] : !solid(x, y - 1) ? [0, -1] : !solid(x + 1, y) ? [1, 0] : [-1, 0];
           const tp = new THREE.Vector3(p.x + dir[0] * (CELL / 2 + 0.25), 2.2, p.z + dir[1] * (CELL / 2 + 0.25));
-          if (!this.torches.some((t) => t.distanceTo(tp) < 7)) this.torches.push(tp);
+          if (!this.torches.some((t) => t.distanceTo(tp) < 6)) this.torches.push(tp);
         }
       } else caps.push(new THREE.PlaneGeometry(CELL, CELL).rotateX(-Math.PI / 2).translate(p.x, 3.2, p.z));
     }
     const walls = new THREE.Mesh(mergeGeometries(boxes), this.wallMat);
     walls.castShadow = !LOW_END; walls.receiveShadow = true;
     this.group.add(walls);
-    if (caps.length) this.group.add(new THREE.Mesh(mergeGeometries(caps), new THREE.MeshBasicMaterial({ color: 0x050405 })));
+    if (caps.length) this.group.add(new THREE.Mesh(mergeGeometries(caps), new THREE.MeshBasicMaterial({ color: 0x0e0c0e })));
     // 횃불: 쇠받침 + 불꽃
     const iron = new THREE.MeshStandardMaterial({ color: 0x2a2624, metalness: 0.7, roughness: 0.5 });
     const holders: THREE.BufferGeometry[] = [];
