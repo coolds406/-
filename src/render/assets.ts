@@ -21,7 +21,7 @@ export function load(name: string): Promise<GLTF> {
       .then((g) => {
         g.scene.traverse((o) => {
           const m = o as THREE.Mesh;
-          if (m.isMesh) { m.castShadow = true; m.receiveShadow = true; m.frustumCulled = false; }
+          if (m.isMesh) { m.castShadow = true; m.receiveShadow = true; m.frustumCulled = !(m as THREE.SkinnedMesh).isSkinnedMesh; }
         });
         if (name === 'nature') recolorNature(g.scene);
         cache.set(name, g);

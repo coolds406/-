@@ -58,14 +58,22 @@ const SKILLS = {
   mw1: ['bone-knife', '#e8e0d0', '#2a2428'], mw2: ['swamp', '#9a4aff', '#1e0c3a'], mw3: ['spectre', '#b06aff', '#2a0c4a'], mw4: ['death-zone', '#8a3aff', '#1a0840'],
   mwp1: ['sacrificial-dagger', '#c040ff', '#2a0c3a', 1], mwp2: ['cursed-star', '#9a5aff', '#1e0c3a', 1],
 };
-// 아이템: [아이콘, 칸 크기 w, h, 회전(도), 색1, 색2]
+// 물약 · 포탈 그림 (UI용): [아이콘, 칸 크기 w, h, 회전(도), 색1, 색2]
 const ITEMS = {
-  i_sword: ['broadsword', 1, 3, -45, '#e8eef8', '#6a7890'], i_dagger: ['plain-dagger', 1, 2, 45, '#e8e4ff', '#6a6090'],
-  i_bow: ['pocket-bow', 2, 3, -45, '#e0b070', '#6a3a18'], i_staff: ['lunar-wand', 1, 3, -45, '#9fd0ff', '#5a3a20'],
-  i_plate: ['breastplate', 2, 3, 0, '#e0e8f4', '#5a6880'], i_leather: ['leather-vest', 2, 3, 0, '#9a8070', '#3a2a24'],
-  i_hunter: ['armor-vest', 2, 3, 0, '#a8c080', '#3a4a24'], i_robe: ['robe', 2, 3, 0, '#c0a0ff', '#3a2060'],
-  i_ring: ['diamond-ring', 1, 1, 0, '#ffe08a', '#8a5a10'], i_potion: ['health-potion', 1, 1, 0, '#ff6a6a', '#7a1010'],
+  i_potion: ['health-potion', 1, 1, 0, '#ff6a6a', '#7a1010'],
   i_portal: ['magic-portal', 1, 1, 0, '#8ad0ff', '#1a3a8a'],
+};
+// 장비 재질: [어두운 면, 중간, 밝은 면, 반사광, 바깥 빛(세트)]
+const MATS = {
+  iron: ['#2e3036', '#7a8088', '#c8ccd2', '#ffffff'], steel: ['#3a4250', '#a8b4c4', '#f4f8ff', '#ffffff'], gold: ['#5a3a08', '#d8a840', '#fff0b0', '#fff6d0'],
+  dark: ['#141018', '#4a4054', '#9a88b0', '#e0d0ff'], leather: ['#2e1c10', '#8a5a36', '#d8a878', '#ffe0c0'], darkleather: ['#1a120c', '#5a3a26', '#9a7050', '#e8c8a8'],
+  shadow: ['#0e0a18', '#3a2e5a', '#8a78c8', '#d8c8ff'], wood: ['#2e1a0a', '#7a4e28', '#c89868', '#ffe0b0'], darkwood: ['#1a0e06', '#5a361c', '#a87a50', '#f0d0a0'],
+  forest: ['#14260e', '#4a7a32', '#a8d878', '#e8ffd0'], cloth: ['#24163e', '#6a4aaa', '#c0a8ff', '#ffffff'], arcane: ['#0e1a40', '#3a6ad0', '#a8d0ff', '#ffffff'],
+  // 세트 재질
+  ember: ['#2a0e06', '#8a3a1a', '#ffa050', '#ffe0a0', '#ff6a1a'], frost: ['#1a3448', '#7ab8d8', '#e8f8ff', '#ffffff', '#6ad0ff'],
+  night: ['#120a24', '#4a2a8a', '#b08aff', '#f0e0ff', '#a060ff'], wild: ['#0e2a0a', '#3a8a2a', '#b8f080', '#f0ffd8', '#6ae03a'],
+  storm: ['#0e2440', '#3a7ac8', '#c8ecff', '#ffffff', '#60c0ff'], star: ['#1a0e3a', '#6a3ac8', '#e0c8ff', '#ffffff', '#c080ff'],
+  royal: ['#4a2a04', '#e0b040', '#fff8c8', '#ffffff', '#ffd040'],
 };
 
 const glyph = (n, fill) => paths(n).map((d) => `<path d="${d}" fill="${fill}"/>`).join('');
@@ -109,12 +117,61 @@ function itemSvg([n, , , rot, c1, c2]) {
 </svg>`;
 }
 
-for (const [id, spec] of Object.entries(SKILLS)) await sharp(Buffer.from(skillSvg(id, spec))).webp({ quality: 88 }).toFile(`${OUT}/${id}.webp`);
+// 장비 그림: 빛과 반사를 계산해 금속·가죽·천처럼 보이게 (feSpecularLighting / feDiffuseLighting)
+function gearSvg(n, rot, mat) {
+  const [c0, c1, c2, sp, aura] = MATS[mat];
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="768" height="768" viewBox="0 0 768 768">
+  <defs>
+    <linearGradient id="m" x1="0" y1="0" x2="0.9" y2="1"><stop offset="0" stop-color="${c2}"/><stop offset="0.42" stop-color="${c1}"/><stop offset="0.58" stop-color="${c0}"/><stop offset="1" stop-color="${c1}"/></linearGradient>
+    <filter id="emb" x="-10%" y="-10%" width="120%" height="120%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="5" result="b"/>
+      <feSpecularLighting in="b" surfaceScale="6" specularConstant="1.1" specularExponent="22" lighting-color="${sp}" result="s"><feDistantLight azimuth="225" elevation="40"/></feSpecularLighting>
+      <feComposite in="s" in2="SourceAlpha" operator="in" result="s2"/>
+      <feDiffuseLighting in="b" surfaceScale="5" diffuseConstant="1.0" lighting-color="#ffffff" result="d"><feDistantLight azimuth="225" elevation="50"/></feDiffuseLighting>
+      <feComposite in="d" in2="SourceAlpha" operator="in" result="d2"/>
+      <feBlend in="SourceGraphic" in2="d2" mode="multiply" result="lit"/>
+      <feComposite in="lit" in2="s2" operator="arithmetic" k1="0" k2="1" k3="0.9" k4="0"/>
+    </filter>
+    <filter id="sh" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="7"/></filter>
+    <filter id="ol"><feMorphology in="SourceAlpha" operator="dilate" radius="5"/></filter>
+    ${aura ? '<filter id="au" x="-30%" y="-30%" width="160%" height="160%"><feMorphology in="SourceAlpha" operator="dilate" radius="6"/><feGaussianBlur stdDeviation="12"/></filter>' : ''}
+  </defs>
+  <g transform="translate(384 384) rotate(${rot}) translate(-256 -256)">
+    ${aura ? `<g filter="url(#au)" opacity="0.95">${glyph(n, aura)}</g>` : `<g transform="translate(14 20)" opacity="0.75" filter="url(#sh)">${glyph(n, '#000')}</g>`}
+    <g filter="url(#ol)">${glyph(n, '#000')}</g>
+    <g filter="url(#emb)">${glyph(n, 'url(#m)')}</g>
+  </g>
+</svg>`;
+}
+
+// 칸 모양(w × h)에 가장 잘 맞는 각도를 골라 그린다
+async function fitGear(n, mat, W, H) {
+  let best = null;
+  for (const rot of [0, -45, 45, 90]) {
+    const buf = await sharp(Buffer.from(gearSvg(n, rot, mat))).trim().png().toBuffer();
+    const m = await sharp(buf).metadata();
+    const scale = Math.min(W / m.width, H / m.height);
+    if (!best || scale > best.scale * 1.08) best = { buf, scale };
+  }
+  return best.buf;
+}
+
+if (!process.env.GEAR_ONLY) for (const [id, spec] of Object.entries(SKILLS)) await sharp(Buffer.from(skillSvg(id, spec))).webp({ quality: 88 }).toFile(`${OUT}/${id}.webp`);
 for (const [id, spec] of Object.entries(ITEMS)) {
   const W = spec[1] * 128, H = spec[2] * 128, pad = 10;
   const trimmed = await sharp(Buffer.from(itemSvg(spec))).trim().png().toBuffer();
   await sharp(trimmed).resize(W - pad * 2, H - pad * 2, { fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } })
     .extend({ top: pad, bottom: pad, left: pad, right: pad, background: { r: 0, g: 0, b: 0, alpha: 0 } }).webp({ quality: 88 }).toFile(`${OUT}/${id}.webp`);
 }
-fs.writeFileSync(`${OUT}/ITEM_SIZES.json`, JSON.stringify(Object.fromEntries(Object.entries(ITEMS).map(([k, v]) => [k, [v[1], v[2]]]))));
-console.log('icons', Object.keys(SKILLS).length + Object.keys(ITEMS).length);
+// 장비: src/core/loot.ts 의 목록을 esbuild로 묶어 읽는다
+const { execSync } = await import('node:child_process');
+execSync('npx esbuild src/core/loot.ts --bundle --format=esm --outfile=node_modules/.cache/loot.mjs --log-level=warning');
+const { allItemIcons } = await import(new URL('../node_modules/.cache/loot.mjs', import.meta.url));
+const gear = allItemIcons();
+for (const g of gear) {
+  const W = g.size[0] * 128, H = g.size[1] * 128, pad = g.size[0] * g.size[1] === 1 ? 8 : 12;
+  const buf = await fitGear(g.icon, g.mat, W - pad * 2, H - pad * 2);
+  await sharp(buf).resize(W - pad * 2, H - pad * 2, { fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } })
+    .extend({ top: pad, bottom: pad, left: pad, right: pad, background: { r: 0, g: 0, b: 0, alpha: 0 } }).webp({ quality: 90 }).toFile(`${OUT}/${g.id}.webp`);
+}
+console.log('icons', Object.keys(SKILLS).length + Object.keys(ITEMS).length + gear.length);

@@ -3,6 +3,7 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import type { Game } from '../core/game';
 import type { Drop, GameEvent, Vec } from '../core/types';
 import { RARITY_COLOR } from '../core/loot';
@@ -29,6 +30,32 @@ const AMBIENCE: Record<string, { fog: number; near: number; far: number; hemi: n
   lake: { fog: 0x6a8aa8, near: 20, far: 58, hemi: 1.25, sun: 1.7 },
   ruins: { fog: 0x4a5468, near: 16, far: 48, hemi: 1.0, sun: 1.3 },
 };
+// 화면 마감: 비네팅 · 대비/채도 · 지역별 색조 · 체력이 낮으면 붉은 맥박
+const GRADE = {
+  uniforms: { tDiffuse: { value: null }, tint: { value: new THREE.Vector3(1, 1, 1) }, hurt: { value: 0 }, time: { value: 0 } },
+  vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+  fragmentShader: `
+    uniform sampler2D tDiffuse; uniform vec3 tint; uniform float hurt; uniform float time; varying vec2 vUv;
+    void main(){
+      vec3 c = texture2D(tDiffuse, vUv).rgb;
+      float l = dot(c, vec3(0.299, 0.587, 0.114));
+      c = mix(vec3(l), c, 1.12);                 // 채도
+      c = (c - 0.5) * 1.07 + 0.5;                // 대비
+      c *= tint;
+      vec2 d = vUv - 0.5; d.x *= 1.25;
+      float v = smoothstep(0.85, 0.28, length(d));
+      c *= mix(0.62, 1.0, v);                    // 비네팅
+      float pulse = hurt * (0.55 + 0.45 * sin(time * 5.0)) * (1.0 - v);
+      c = mix(c, vec3(0.55, 0.02, 0.02), pulse * 0.6);
+      gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
+    }`,
+};
+const GRADE_TINT: Record<string, THREE.Vector3> = {
+  town: new THREE.Vector3(1.05, 1.0, 0.94), forest: new THREE.Vector3(0.98, 1.03, 0.96), grave: new THREE.Vector3(0.96, 0.94, 1.04),
+  crypt: new THREE.Vector3(0.98, 0.92, 1.06), camp: new THREE.Vector3(1.04, 1.0, 0.94), banditCamp: new THREE.Vector3(1.06, 0.98, 0.92),
+  hold: new THREE.Vector3(1.0, 1.0, 1.04), pass: new THREE.Vector3(0.96, 1.0, 1.08), frostwood: new THREE.Vector3(0.95, 1.0, 1.08),
+  lake: new THREE.Vector3(0.94, 1.0, 1.08), ruins: new THREE.Vector3(0.97, 0.96, 1.06),
+};
 // 서리 군주를 쓰러뜨리면 고원의 눈보라가 걷힌다
 const CLEAR_SKY: Record<string, Partial<{ fog: number; near: number; far: number }>> = {
   pass: { fog: 0xa8b8cc, near: 34, far: 85 }, frostwood: { fog: 0x98aac0, near: 30, far: 78 }, lake: { fog: 0x98b4cc, near: 30, far: 78 }, ruins: { fog: 0x7a88a0, near: 26, far: 70 },
@@ -46,6 +73,7 @@ export class Scene3D {
   camera = new THREE.PerspectiveCamera(40, 1, 0.1, 200);
   private composer: EffectComposer;
   private bloom: UnrealBloomPass;
+  private grade: ShaderPass;
   private hero?: Rig;
   private torch = new THREE.PointLight(0xffa860, 9, 12, 1.4);
   private sun: THREE.DirectionalLight;
@@ -112,6 +140,8 @@ export class Scene3D {
     this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.4, 0.4, 0.92);
     this.composer.addPass(this.bloom);
     this.composer.addPass(new OutputPass());
+    this.grade = new ShaderPass(GRADE);
+    this.composer.addPass(this.grade);
 
     this.buildGround();
     this.ash = this.buildAsh();
@@ -245,7 +275,9 @@ export class Scene3D {
       o.position.set(pr.pos.x, 0, pr.pos.z);
       o.rotation.y = pr.rot;
       if (pr.pos.x > 200) frostify(o);
-      stat.add(o);
+      // 키 큰 나무는 합치지 않고 따로 둔다: 주인공을 가리면 반투명하게 하기 위해
+      if (t * pr.scale >= 3.2 && pr.model !== 'crypt') { this.scene.add(o); this.tall.push({ o, x: pr.pos.x, z: pr.pos.z, h: t * pr.scale, fade: 1, mats: null }); }
+      else stat.add(o);
     }
     for (const d of makeDecor()) {
       const o = cloneProp(d.model, (DECOR_H[d.model] ?? 0.5) * d.scale);
@@ -403,8 +435,8 @@ export class Scene3D {
     this.hero = makeHero(g.player.cls.id);
     this.heroCls = g.player.cls.id;
     this.scene.add(this.hero.root);
-    this.monsters.forEach((r) => this.scene.remove(r.root)); this.monsters.clear();
-    this.corpses.forEach((r) => this.scene.remove(r.root)); this.corpses = [];
+    this.monsters.forEach((r) => this.dropRig(r.root)); this.monsters.clear();
+    this.corpses.forEach((r) => this.dropRig(r.root)); this.corpses = [];
     this.projectiles.forEach((o) => this.scene.remove(o)); this.projectiles.clear();
     this.drops.forEach((o) => this.scene.remove(o)); this.drops.clear();
     this.camTarget.set(g.player.pos.x, 0, g.player.pos.z);
@@ -464,6 +496,10 @@ export class Scene3D {
     fog.color.copy(this.fogColor); (this.scene.background as THREE.Color).copy(this.fogColor);
     fog.near = this.amb.near; fog.far = this.amb.far;
     this.hemi.intensity = this.amb.hemi; this.sun.intensity = this.amb.sun;
+    const tint = GRADE_TINT[zid] ?? GRADE_TINT.forest, gu = this.grade.uniforms;
+    (gu.tint.value as THREE.Vector3).lerp(tint, k);
+    gu.hurt.value += ((p.hp < p.maxHp * 0.3 && !p.dead ? 1 : 0) - gu.hurt.value) * Math.min(1, dt * 3);
+    gu.time.value = t;
     this.torch.intensity = inSafe(p.pos) ? 6 : 9;
     // 마을 간판은 마을 근처에서만 (카메라 앞을 가리지 않게)
     const showSigns = p.pos.z > mapOf(p.pos).town.rect.minZ - 1;
@@ -500,8 +536,11 @@ export class Scene3D {
     this.syncQuestFx(g, t, dt);
     const buf = this.renderer.getDrawingBufferSize(new THREE.Vector2());
     this.vfx.update(dt, buf.y / (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2)), this.camera.quaternion);
+    this.cullRigs();
+    this.fadeOccluders(g, dt);
     this.adapt();
-    if (this.useBloom) this.composer.render(dt); else this.renderer.render(this.scene, this.camera);
+    this.bloom.enabled = this.useBloom;
+    this.composer.render(dt);
   }
 
   // ───── 주인공 움직임: 실제 사람처럼 ─────
@@ -610,11 +649,63 @@ export class Scene3D {
         if (r.bar) r.bar.visible = false;
         for (const mat of r.mats) mat.emissive.setRGB(0, 0, 0);
         this.corpses.push(r);
-      } else this.scene.remove(r.root);
+      } else this.dropRig(r.root);
     }
   }
 
   // 쓰러진 몬스터: 무너지는 동작(늑대는 옆으로 쓰러짐) 후 땅으로 가라앉는다
+  // 주인공을 가리는 키 큰 나무는 반투명하게 (카메라는 남쪽 위에서 내려다본다)
+  private tall: { o: THREE.Object3D; x: number; z: number; h: number; fade: number; mats: THREE.Material[] | null }[] = [];
+  private fadeOccluders(g: Game, dt: number) {
+    const p = g.player.pos, k = Math.min(1, dt * 7);
+    for (const tr of this.tall) {
+      const dz = tr.z - p.z, dx = Math.abs(tr.x - p.x);
+      if (dx > 6 || dz < -3 || dz > 14) { if (tr.fade === 1) continue; }
+      const hide = dz > -1.2 && dz < tr.h / 1.25 + 1.2 && dx < 1.6 + tr.h * 0.18;
+      const want = hide ? 0.28 : 1;
+      if (Math.abs(tr.fade - want) < 0.005) continue;
+      if (!tr.mats) {
+        tr.mats = [];
+        tr.o.traverse((o) => {
+          const m = o as THREE.Mesh;
+          if (!m.isMesh) return;
+          const cl = (Array.isArray(m.material) ? m.material : [m.material]).map((mt) => mt.clone());
+          m.material = Array.isArray(m.material) ? cl : cl[0];
+          tr.mats!.push(...cl);
+        });
+      }
+      tr.fade += (want - tr.fade) * k;
+      if (Math.abs(tr.fade - want) < 0.01) tr.fade = want;
+      for (const mt of tr.mats) { mt.transparent = tr.fade < 1; mt.opacity = tr.fade; mt.depthWrite = tr.fade >= 1; }
+    }
+  }
+
+  // 뼈대 있는 모델은 자동 화면 밖 제외가 안 되므로 직접 숨긴다 (그림자 계산도 함께 줄어든다)
+  private frustum = new THREE.Frustum();
+  private cullSphere = new THREE.Sphere(new THREE.Vector3(), 2.6);
+  private cullRigs() {
+    this.camera.updateMatrixWorld();
+    this.frustum.setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse));
+    const vis = (o: THREE.Object3D, r = 2.6) => {
+      this.cullSphere.center.set(o.position.x, o.position.y + 1, o.position.z); this.cullSphere.radius = r;
+      o.visible = this.frustum.intersectsSphere(this.cullSphere);
+    };
+    for (const r of this.monsters.values()) vis(r.root, 4);
+    for (const r of this.corpses) vis(r.root, 3);
+  }
+
+  // 사라진 몬스터의 GPU 자원 정리: 뼈대 텍스처 · 복제한 재질 · 개체 전용 도형
+  private dropRig(root: THREE.Object3D) {
+    this.scene.remove(root);
+    root.traverse((o) => {
+      const m = o as THREE.SkinnedMesh;
+      if (m.isSkinnedMesh) m.skeleton.dispose();
+      if (!(m as THREE.Mesh).isMesh) return;
+      (Array.isArray(m.material) ? m.material : [m.material]).forEach((mt) => mt.dispose());
+      if (m.userData.own) m.geometry.dispose();
+    });
+  }
+
   private updateCorpses(dt: number) {
     this.corpses = this.corpses.filter((r) => {
       r.deadT += dt;
@@ -625,7 +716,7 @@ export class Scene3D {
         r.body.rotation.z = f * f * Math.PI / 2; r.body.position.set(0, 0, 0); r.body.rotation.x = 0;
       }
       if (r.deadT > 1.8) r.root.position.y -= dt * 0.6;
-      if (r.deadT > 3) { this.scene.remove(r.root); return false; }
+      if (r.deadT > 3) { this.dropRig(r.root); return false; }
       return true;
     });
   }
@@ -713,9 +804,13 @@ export class Scene3D {
         } else {
           const col = new THREE.Color(RARITY_COLOR[d.item!.rarity]);
           o.add(new THREE.Mesh(new THREE.OctahedronGeometry(0.22, 0), new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: 1.4 })));
-          if (d.item!.rarity !== 'common') {
-            const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.3, 7, 10, 1, true), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.45, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
-            beam.position.y = 3.5; o.add(beam);
+          const r = d.item!.rarity;
+          if (r !== 'common') {
+            const tall = r === 'set' || r === 'legendary' ? 11 : r === 'rare' ? 8 : 5;
+            const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.32, tall, 10, 1, true), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: r === 'magic' ? 0.3 : 0.5, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
+            beam.position.y = tall / 2 - 0.3; o.add(beam);
+            const ring = new THREE.Mesh(new THREE.RingGeometry(0.35, 0.6, 28), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.6, blending: THREE.AdditiveBlending, depthWrite: false }));
+            ring.rotation.x = -Math.PI / 2; ring.position.y = -0.26; ring.name = 'ring'; o.add(ring);
           }
         }
         this.drops.set(d.id, o); this.scene.add(o);
@@ -723,8 +818,10 @@ export class Scene3D {
       const pop = Math.min(1, d.age / 0.35);
       o.position.set(d.pos.x, 0.3 + Math.sin(pop * Math.PI) * 1.2 + Math.sin(t * 3 + d.id) * 0.06, d.pos.z);
       o.children[0].rotation.y = t * 2.5;
+      const ring = o.getObjectByName('ring');
+      if (ring) { const k = 1 + 0.15 * Math.sin(t * 4 + d.id); ring.scale.set(k, k, k); ring.position.y = 0.04 - o.position.y; }
     }
-    for (const [id, o] of this.drops) if (!alive.has(id)) { this.scene.remove(o); this.drops.delete(id); }
+    for (const [id, o] of this.drops) if (!alive.has(id)) { this.scene.remove(o); disposeAll(o); this.drops.delete(id); }
   }
 
   // ───────── 사건 처리 ─────────
@@ -810,5 +907,14 @@ function frostify(o: THREE.Object3D) {
       frostMats.set(m.material, mm); f = mm;
     }
     m.material = f;
+  });
+}
+
+function disposeAll(root: THREE.Object3D) {
+  root.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (!m.isMesh) return;
+    m.geometry.dispose();
+    (Array.isArray(m.material) ? m.material : [m.material]).forEach((mt) => mt.dispose());
   });
 }

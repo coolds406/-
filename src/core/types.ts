@@ -88,8 +88,8 @@ export interface ClassDef {
   branches: BranchDef[];
 }
 
-export type Rarity = 'common' | 'magic' | 'rare' | 'legendary';
-export type Slot = 'weapon' | 'armor' | 'ring';
+export type Rarity = 'common' | 'magic' | 'rare' | 'legendary' | 'set';
+export type Slot = 'weapon' | 'helm' | 'armor' | 'gloves' | 'boots' | 'ring' | 'amulet';
 
 export interface Item {
   id: number;
@@ -99,6 +99,10 @@ export interface Item {
   ilvl: number;
   atk: number; def: number; hp: number; crit: number;
   plus?: number;   // 강화 단계 (+0 ~ +10)
+  icon?: string;   // 그림 (public/icons)
+  mods?: Partial<Record<PassiveStat, number>>; // 추가 능력치
+  set?: string;    // 세트 id
+  cls?: ClassId;
   gx?: number; gy?: number; // 가방 칸 위치
 }
 
@@ -211,7 +215,7 @@ export type GameEvent =
   | { type: 'damage'; pos: Vec; amount: number; crit: boolean; toPlayer: boolean }
   | { type: 'heal'; pos: Vec; amount: number }
   | { type: 'fx'; fx: FxKind; pos: Vec; radius: number; color: number; angle?: number; arc?: number; to?: Vec[]; skill?: string; t?: number; style?: FieldStyle }
-  | { type: 'death'; id: number; pos: Vec; boss: boolean }
+  | { type: 'death'; id: number; pos: Vec; boss: boolean; kind?: MonsterKind }
   | { type: 'levelup'; level: number }
   | { type: 'loot'; text: string; rarity?: Rarity }
   | { type: 'toast'; text: string }

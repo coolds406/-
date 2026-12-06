@@ -6,7 +6,7 @@ import { BOSSES, inRect, inSafe, inTown, levelAt, makeProps, mapOf, npcVisible, 
 import { QUESTS, questById, type ChoiceOpt, type QuestDef } from './quests';
 import { MAX_RANK, rankMult } from '../data/classes';
 import { ADV_LEVEL, branchOf, respecCost } from '../data/branches';
-import { buyPrice, enhanceCost, ENH_RATE, itemName, itemScore, itemSize, makeItem, MAX_PLUS, rollRarity, RARITY_NAME, sellPrice, eff } from './loot';
+import { buyPrice, enhanceCost, ENH_RATE, itemName, itemScore, itemSize, makeItem, makeSetItem, MAX_PLUS, rollRarity, RARITY_NAME, sellPrice, eff, setById, setCounts } from './loot';
 import type { SaveData } from './save';
 
 export const xpToNext = (lvl: number) => Math.round(40 * Math.pow(lvl, 1.6));
@@ -86,6 +86,9 @@ export class Game {
       if (r > 0) for (const [k, v] of Object.entries(s.passive ?? {})) b[k] = (b[k] ?? 0) + v * r;
     }
     for (const [k, v] of Object.entries(this.branchDef()?.bonus ?? {})) b[k] = (b[k] ?? 0) + v;
+    // 장비 추가 능력치 + 세트 효과
+    for (const it of eq) for (const [k, v] of Object.entries(it.mods ?? {})) b[k] = (b[k] ?? 0) + (v ?? 0);
+    for (const [id, n] of Object.entries(setCounts(p.equip))) for (const [need, mods] of setById(id)?.bonus ?? []) if (n >= need) for (const [k, v] of Object.entries(mods)) b[k] = (b[k] ?? 0) + (v ?? 0);
     p.bonus = b;
     if (this.flags?.has('shrineBlessing')) { b.hpPct = (b.hpPct ?? 0) + 0.05; b.atkPct = (b.atkPct ?? 0) + 0.05; }
     p.maxHp = Math.round(p.maxHp * (1 + (b.hpPct ?? 0)));
@@ -658,7 +661,7 @@ export class Game {
   private kill(m: Monster) {
     const p = this.player;
     this.monsters = this.monsters.filter((x) => x !== m);
-    this.events.push({ type: 'death', id: m.id, pos: { ...m.pos }, boss: m.boss });
+    this.events.push({ type: 'death', id: m.id, pos: { ...m.pos }, boss: m.boss, kind: m.kind });
     if (m.camp !== undefined) this.campDied(m.camp);
     p.kills++;
     if (m.boss && m.bossId) {
@@ -694,6 +697,11 @@ export class Game {
     if (Math.random() < (m.elite ? 0.4 : 0.07)) add('potion', 1);
     const itemCount = m.boss ? 3 : m.elite ? (Math.random() < 0.7 ? 1 : 0) : Math.random() < 0.08 ? 1 : 0;
     for (let i = 0; i < itemCount; i++) add('item', 1, makeItem(this.player.cls.id, m.level, rollRarity(m.boss ? 0.6 : m.elite ? 0.25 : 0)));
+    // 세트 아이템: 보스 35%, 정예 4%, 보통 0.4%
+    if (Math.random() < (m.boss ? 0.35 : m.elite ? 0.04 : 0.004)) {
+      const it = makeSetItem(this.player.cls.id, m.level, mapOf(m.pos).id === 'frost');
+      if (it) add('item', 1, it);
+    }
   }
 
   private updateDrops(dt: number) {
@@ -820,7 +828,7 @@ export class Game {
     const p = this.player;
     if (!force && this.stockLevel === p.level && this.shopStock.length) return;
     this.stockLevel = p.level;
-    const slots: Slot[] = ['weapon', 'weapon', 'armor', 'armor', 'ring', 'ring'];
+    const slots: Slot[] = ['weapon', 'weapon', 'helm', 'armor', 'armor', 'gloves', 'boots', 'ring', 'amulet'];
     this.shopStock = slots.map((s, i) => makeItem(p.cls.id, p.level + (i % 2), i % 2 ? 'magic' : 'common', s));
   }
 

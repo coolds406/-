@@ -12,6 +12,8 @@ import { ShopUI } from './ui/shop';
 import { DialogWindow, Inventory, QuestLog, SkillWindow, WaypointWindow } from './ui/panels';
 import * as world from './core/world';
 import type { ClassDef } from './core/types';
+import { sound } from './audio/sound';
+import { playEvent, updateAmbience } from './audio/events';
 
 const $ = (id: string) => document.getElementById(id)!;
 const scene = new Scene3D($('view'));
@@ -31,7 +33,7 @@ const resume = () => { paused = false; if (game) writeSave(game); };
 shop.onClose = resume; inv.onClose = resume; skillWin.onClose = resume; wpWin.onClose = resume; dlg.onClose = resume; qlog.onClose = resume;
 dlg.onShop = (n) => { paused = true; shop.show(n); };
 // 대화 중 퀘스트 알림이 생기면 바로 보여 준다
-const flushEvents = () => { if (!game) return; for (const e of game.events) { scene.handle(e); hud.handle(e); } game.events.length = 0; };
+const flushEvents = () => { if (!game) return; for (const e of game.events) { scene.handle(e); hud.handle(e); playEvent(e, game); } game.events.length = 0; };
 document.getElementById('dlgOpts')!.addEventListener('click', () => setTimeout(flushEvents, 0));
 addEventListener('ashen:flush', () => setTimeout(flushEvents, 0));
 const anyOpen = () => shop.open || inv.open || skillWin.open || wpWin.open || dlg.open || qlog.open;
@@ -111,6 +113,14 @@ addEventListener('keydown', (e) => {
   if (e.code === 'KeyJ' && !shop.open && !inv.open && !skillWin.open && !wpWin.open && !dlg.open) { if (qlog.open) qlog.close(); else { paused = true; qlog.show(); } }
   if (e.code === 'KeyK' && !shop.open && !inv.open && !wpWin.open) { if (skillWin.open) skillWin.close(); else { paused = true; skillWin.show(); } }
 });
+// 소리: 첫 터치·키 입력에서 켠다 (브라우저 규칙). 버튼을 누르면 딸깍
+addEventListener('pointerdown', (e) => { sound.unlock(); if ((e.target as HTMLElement).closest('button')) sound.click(); }, true);
+addEventListener('keydown', () => sound.unlock(), true);
+const SOUND_LABEL = ['소리 켬', '음악 끔', '소리 끔'];
+const soundBtn = $('btnSound');
+soundBtn.textContent = SOUND_LABEL[sound.mode];
+soundBtn.addEventListener('click', () => { sound.unlock(); sound.setMode(((sound.mode + 1) % 3) as 0 | 1 | 2); soundBtn.textContent = SOUND_LABEL[sound.mode]; });
+addEventListener('visibilitychange', () => { if (sound.ctx) { if (document.hidden) void sound.ctx.suspend(); else void sound.ctx.resume(); } });
 addEventListener('visibilitychange', () => { if (document.hidden && game) writeSave(game); });
 
 // ───── 메인 루프 ─────
@@ -155,12 +165,13 @@ function frame(now: number) {
     if (input.portal && world.inSafe(game.player.pos)) hud.toast('안전 지대에서는 포탈을 열 수 없습니다.');
     game.update(dt, input);
     for (const e of game.events) {
-      scene.handle(e); hud.handle(e);
+      scene.handle(e); hud.handle(e); playEvent(e, game);
       if (e.type === 'playerDied') { $('dead').hidden = false; writeSave(game); }
       if (e.type === 'levelup') writeSave(game);
     }
     game.events.length = 0;
     hud.update(game, scene, dt);
+    updateAmbience(game, dt);
     saveT += dt;
     if (saveT > 10) { saveT = 0; writeSave(game); }
   }

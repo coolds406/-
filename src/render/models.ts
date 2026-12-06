@@ -181,7 +181,7 @@ export function makeMonster(kind: MonsterKind, elite: boolean): Rig {
   if (elite) {
     tint.setRGB(0.35, 0.22, 0.02);
     const ring = new THREE.Mesh(new THREE.RingGeometry(0.85, 1.05, 32), new THREE.MeshBasicMaterial({ color: 0xffc14a, transparent: true, opacity: 0.75, depthWrite: false }));
-    ring.rotation.x = -Math.PI / 2; ring.position.y = 0.04;
+    ring.rotation.x = -Math.PI / 2; ring.position.y = 0.04; ring.userData.own = true;
     c.holder.add(ring);
   }
   // 무기 재질도 번쩍이도록 다시 모은다
@@ -208,6 +208,7 @@ export function makeMonster(kind: MonsterKind, elite: boolean): Rig {
   const fill = new THREE.Mesh(fillGeo, new THREE.MeshBasicMaterial({ color: elite ? 0xffc14a : 0xd8352a, depthTest: false, transparent: true }));
   fill.position.set(-0.53, 0, 0.001);
   bg.renderOrder = 10; fill.renderOrder = 11;
+  bg.userData.own = fill.userData.own = true;
   bar.add(bg, fill); bar.visible = false;
   c.holder.add(bar);
   return { root: c.holder, body: c.model, anim: c.anim, mats, bar, barFill: fill, tint, windup: 0, deadT: 0, type: look.type, lunge: 0, flinch: 0,

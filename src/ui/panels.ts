@@ -1,7 +1,7 @@
 import type { Game } from '../core/game';
 import { BAG_H, BAG_W, SLOT_COUNT } from '../core/game';
 import { iconUrl, MAX_RANK } from '../data/classes';
-import { itemIcon, itemName, itemSize, itemStats, RARITY_COLOR, RARITY_NAME, sellPrice } from '../core/loot';
+import { itemIcon, itemMods, itemName, itemSize, itemStats, RARITY_COLOR, RARITY_NAME, sellPrice, setById, setCounts, SLOT_NAME } from '../core/loot';
 import type { Item, SkillDef, Slot } from '../core/types';
 import { mapOf, MAPS, npcLines, NPCS, WAYPOINTS, type NpcDef } from '../core/world';
 import { KIND_NAME, QUESTS, type QuestDef, type QuestKind } from '../core/quests';
@@ -117,9 +117,9 @@ export class SkillWindow {
 }
 
 // ───────── 가방 ─────────
-const RB: Record<string, string> = { common: '#2a272e', magic: '#1c2a48', rare: '#3a3418', legendary: '#44260e' };
-const SLOT_NAME: Record<Slot, string> = { weapon: '무기', armor: '갑옷', ring: '반지' };
-const DOLL: [Slot, number, number][] = [['weapon', 2, 4], ['armor', 2, 3], ['ring', 1, 1]];
+const RB: Record<string, string> = { common: '#2a272e', magic: '#1c2a48', rare: '#3a3418', legendary: '#44260e', set: '#123a1e' };
+// 장비 칸: [부위, 가로, 세로] — 배치는 CSS grid-area (사람 모양)
+const DOLL: [Slot, number, number][] = [['weapon', 2, 4], ['helm', 2, 2], ['amulet', 1.5, 1.5], ['armor', 2, 3], ['gloves', 2, 2], ['ring', 1.5, 1.5], ['boots', 2, 2]];
 
 export class Inventory {
   private sel: { bag?: number; slot?: Slot } = {};
@@ -158,16 +158,19 @@ export class Inventory {
     const img = (it: Item) => `<img src="${iconUrl(itemIcon(it))}" alt="${esc(itemName(it))}">`;
     $('doll').innerHTML = DOLL.map(([s, w, h]) => {
       const it = p.equip[s];
-      return `<div class="eq ${this.sel.slot === s ? 'sel' : ''}" data-slot="${s}" style="width:calc(var(--cell)*${w});height:calc(var(--cell)*${h});${it ? `background:${RB[it.rarity]};box-shadow:inset 0 0 0 1px ${RARITY_COLOR[it.rarity]}` : ''}">
+      return `<div class="eq ${this.sel.slot === s ? 'sel' : ''} ${it ? `r-${it.rarity}` : ''}" data-slot="${s}" style="grid-area:${s};width:calc(var(--cell)*${w});height:calc(var(--cell)*${h});${it ? `--rb:${RB[it.rarity]};--rc:${RARITY_COLOR[it.rarity]}` : ''}">
         <em>${SLOT_NAME[s]}</em>${it ? img(it) : ''}</div>`;
     }).join('');
     $('bagGrid').innerHTML = p.bag.map((it, i) => {
       const [w, h] = itemSize(it);
-      return `<div class="bi ${this.sel.bag === i ? 'sel' : ''}" data-i="${i}" style="--x:${it.gx};--y:${it.gy};--w:${w};--h:${h};--rb:${RB[it.rarity]};--rc:${RARITY_COLOR[it.rarity]}88">
+      return `<div class="bi r-${it.rarity} ${this.sel.bag === i ? 'sel' : ''}" data-i="${i}" style="--x:${it.gx};--y:${it.gy};--w:${w};--h:${h};--rb:${RB[it.rarity]};--rc:${RARITY_COLOR[it.rarity]}88">
         ${img(it)}${it.plus ? `<span class="pl">+${it.plus}</span>` : ''}</div>`;
     }).join('');
     const st: [string, string][] = [['공격력', String(p.atk)], ['방어력', String(p.def)], ['최대 체력', String(p.maxHp)], ['최대 마나', String(p.maxMp)],
-      ['치명타 확률', `${(p.crit * 100).toFixed(1)}%`], ['치명타 피해', `${Math.round(p.critDmg * 100)}%`], ['가방', `${p.bag.length}개`]];
+      ['치명타 확률', `${(p.crit * 100).toFixed(1)}%`], ['치명타 피해', `${Math.round(p.critDmg * 100)}%`],
+      ['이동 속도', `${Math.round((p.bonus.speedPct ?? 0) * 100)}%`], ['생명력 흡수', `${((p.bonus.leech ?? 0) * 100).toFixed(1)}%`], ['회피', `${((p.bonus.dodge ?? 0) * 100).toFixed(1)}%`]];
+    const sets = Object.entries(setCounts(p.equip)).map(([id, n]) => { const d = setById(id)!; return [`<i style="color:${d.color}">${d.name}</i>`, `${n} / ${d.pieces.length}`] as [string, string]; });
+    st.push(...sets);
     $('statList').innerHTML = st.map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join('');
     this.info(g);
   }
@@ -180,8 +183,13 @@ export class Inventory {
     const btns = this.sel.bag !== undefined
       ? `<button data-act="equip">장착</button><button data-act="drop" class="alt">버리기 (+${sellPrice(it)} 골드)</button>`
       : `<button data-act="unequip" class="alt">해제</button>`;
+    const set = setById(it.set), have = setCounts(p.equip)[it.set ?? ''] ?? 0;
+    const setHtml = set ? `<div class="setbox" style="--sc:${set.color}"><b>${set.name} (${have} / ${set.pieces.length})</b><small class="lore">${esc(set.lore)}</small>
+      <small>${set.pieces.map((pc) => `<span class="${p.equip[pc.slot]?.set === set.id ? 'on' : ''}">${esc(pc.name)}</span>`).join(' · ')}</small>
+      ${set.bonus.map(([n, , d]) => `<small class="${have >= n ? 'on' : ''}">(${n}) ${esc(d)}</small>`).join('')}</div>` : '';
     $('invInfo').innerHTML = `<b style="color:${RARITY_COLOR[it.rarity]}">${esc(itemName(it))}</b>
       <small>${SLOT_NAME[it.slot]} · ${RARITY_NAME[it.rarity]} · 아이템 레벨 ${it.ilvl}</small><small>${esc(itemStats(it))}</small>
+      ${it.mods ? `<small class="mods">${itemMods(it).map(esc).join('<br>')}</small>` : ''}${setHtml}
       ${cur ? `<small>지금 장착: ${esc(itemName(cur))} (${esc(itemStats(cur))})</small>` : ''}<div class="row">${btns}</div>`;
   }
 

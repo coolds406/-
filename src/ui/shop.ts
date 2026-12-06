@@ -1,19 +1,19 @@
 import type { Game } from '../core/game';
 import { potionPrice } from '../core/game';
 import { iconUrl } from '../data/classes';
-import { buyPrice, enhanceCost, ENH_RATE, itemIcon, itemName, itemStats, MAX_PLUS, RARITY_COLOR, RARITY_NAME, sellPrice } from '../core/loot';
+import { buyPrice, enhanceCost, ENH_RATE, itemIcon, itemMods, itemName, itemStats, MAX_PLUS, RARITY_COLOR, RARITY_NAME, sellPrice, SLOT_NAME, SLOTS, setById } from '../core/loot';
 import type { Item, Slot } from '../core/types';
 import { npcLines, type NpcDef } from '../core/world';
+import { sound } from '../audio/sound';
 
 // 마을 NPC 대화창: 물약상점 · 무기상점 · 대장간 · 거래소 · 여관 · 대화
 const $ = (id: string) => document.getElementById(id)!;
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-const SLOT: Record<Slot, string> = { weapon: '무기', armor: '방어구', ring: '반지' };
 
 export function itemRow(it: Item, buttons: string, extra = '') {
   return `<div class="item ic" style="--rc:${RARITY_COLOR[it.rarity]}"><img src="${iconUrl(itemIcon(it))}" alt=""><b style="color:${RARITY_COLOR[it.rarity]}">${esc(itemName(it))}</b>
     <div class="btns">${buttons}</div>
-    <small>${SLOT[it.slot]} · ${RARITY_NAME[it.rarity]} · Lv.${it.ilvl} · ${esc(itemStats(it))}${extra}</small></div>`;
+    <small>${SLOT_NAME[it.slot]} · ${it.set ? `${setById(it.set)?.name} 세트` : RARITY_NAME[it.rarity]} · Lv.${it.ilvl} · ${esc(itemStats(it))}${extra}</small>${it.mods ? `<small class="mods">${itemMods(it).map(esc).join(' · ')}</small>` : ''}</div>`;
 }
 
 export class ShopUI {
@@ -100,7 +100,7 @@ export class ShopUI {
           return itemRow(it, `<button data-act="enh" data-ref="${ref}" ${p.gold < cost ? 'disabled' : ''}>+${plus + 1} 강화 (${cost})</button>`, ` · <b style="color:${rate >= 70 ? '#8fe08a' : rate >= 40 ? '#ffd24a' : '#ff8a7a'}">성공 ${rate}%</b>${risk}`);
         };
         if (this.tab === 'equip') {
-          const eq = (['weapon', 'armor', 'ring'] as Slot[]).filter((s) => p.equip[s]);
+          const eq = SLOTS.filter((s) => p.equip[s]);
           h = `<div class="items">${eq.map((s) => rowFor(p.equip[s]!, s)).join('') || '<div class="empty">장착한 장비가 없습니다.</div>'}</div>`;
         } else {
           h = `${bagHead}<div class="items">${p.bag.map((it, i) => rowFor(it, String(i))).join('') || '<div class="empty">가방이 비어 있습니다.</div>'}</div>`;
@@ -147,6 +147,7 @@ export class ShopUI {
       case 'enh': {
         const ref = b.dataset.ref!;
         const r = g.enhance(/^\d+$/.test(ref) ? Number(ref) : (ref as Slot));
+        sound.anvil(r.ok);
         this.msg(r.msg, r.ok ? 'good' : 'bad');
         break;
       }
