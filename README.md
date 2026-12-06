@@ -13,3 +13,4 @@ npm run build    # dist/ 에 배포용 빌드
 - 3D 모델: Quaternius · Kenney · KayKit by Kay Lousberg (CC0)
 - 아이콘: game-icons.net — Lorc, Delapouite, Skoll, sbed, Carl Olsen (CC BY 3.0)
 - 늑대: Fox — PixelMannen (CC0), 리깅·애니 tomkranis (CC BY 4.0), glTF 변환 @AsoboStudio · @scurest (CC BY 4.0)
+- 소리: 파일 없이 Web Audio로 직접 합성
