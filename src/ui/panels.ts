@@ -5,13 +5,15 @@ import { itemIcon, itemName, itemSize, itemStats, RARITY_COLOR, RARITY_NAME, sel
 import type { Item, SkillDef, Slot } from '../core/types';
 import { mapOf, MAPS, npcLines, NPCS, WAYPOINTS, type NpcDef } from '../core/world';
 import { KIND_NAME, QUESTS, type QuestDef, type QuestKind } from '../core/quests';
+import { ADV_LEVEL, respecCost } from '../data/branches';
 
 // 스킬 창 · 가방(칸 격자) · 웨이포인트 창
 const $ = (id: string) => document.getElementById(id)!;
+const hex = (c: number) => `#${c.toString(16).padStart(6, '0')}`;
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const KIND: Record<string, string> = {
   melee: '근접', projectile: '투사체', nova: '주변 범위', blast: '지점 범위', dash: '돌진', leap: '도약', heal: '회복', buff: '강화',
-  drain: '흡수', whirl: '회전', rain: '연속 낙하', chain: '연쇄', volley: '연속 사격', meteor: '낙하',
+  drain: '흡수', whirl: '회전', rain: '연속 낙하', chain: '연쇄', volley: '연속 사격', meteor: '낙하', field: '장판',
 };
 const STAT: Record<string, [string, number, string]> = {
   hpPct: ['최대 체력', 100, '%'], mpPct: ['최대 마나', 100, '%'], atkPct: ['공격력', 100, '%'], defPct: ['방어력', 100, '%'], crit: ['치명타 확률', 100, '%p'],
@@ -20,13 +22,13 @@ const STAT: Record<string, [string, number, string]> = {
 
 // ───────── 스킬 창 ─────────
 export class SkillWindow {
-  private tab: 'active' | 'passive' = 'active';
+  private tab: 'active' | 'passive' | 'branch' = 'active';
   onClose = () => {};
   constructor(private game: () => Game | null) {
     $('btnCloseSkill').addEventListener('click', () => this.close());
     $('skTabs').addEventListener('click', (e) => {
       const b = (e.target as HTMLElement).closest('button');
-      if (b?.dataset.tab) { this.tab = b.dataset.tab as 'active' | 'passive'; this.render(); }
+      if (b?.dataset.tab) { this.tab = b.dataset.tab as 'active' | 'passive' | 'branch'; this.render(); }
     });
     $('skList').addEventListener('click', (e) => {
       const b = (e.target as HTMLElement).closest('button'), g = this.game();
@@ -35,6 +37,14 @@ export class SkillWindow {
       if (b.dataset.slot) {
         const i = Number(b.dataset.slot), id = b.dataset.id!;
         g.setSlot(i, g.player.slots[i] === id ? null : id);
+      }
+      if (b.dataset.branch) {
+        const br = g.player.cls.branches.find((x) => x.id === b.dataset.branch)!;
+        const change = !!g.player.branch;
+        if (!confirm(change ? `${br.name}(으)로 갈래를 바꿀까요? ${respecCost(g.player.level)} 골드가 들고, 지금 갈래 스킬에 쓴 포인트는 돌려받습니다.` : `${br.name}(으)로 전직할까요? 나중에 골드를 내고 바꿀 수 있습니다.`)) return;
+        const r = g.chooseBranch(br.id);
+        this.msg = r.msg;
+        if (r.ok) { this.tab = 'active'; dispatchEvent(new Event('ashen:flush')); }
       }
       this.render();
     });
@@ -45,9 +55,10 @@ export class SkillWindow {
       this.render();
     });
   }
+  private msg = '';
   get open() { return !$('skillWin').hidden; }
-  show() { $('skillWin').hidden = false; this.render(); }
-  close() { $('skillWin').hidden = true; this.onClose(); }
+  show() { const g = this.game(); if (g?.canAdvance()) this.tab = 'branch'; $('skillWin').hidden = false; this.render(); }
+  close() { $('skillWin').hidden = true; this.msg = ''; this.onClose(); }
 
   private row(g: Game, s: SkillDef) {
     const p = g.player, r = g.rank(s.id), locked = r === 0;
@@ -60,7 +71,7 @@ export class SkillWindow {
       const pow = (x: number) => `${Math.round(x * 100)}%`;
       let nextPow = '';
       if (r < MAX_RANK && !locked) { p.ranks[s.id] = r + 1; nextPow = ` → ${pow(g.scaled(s).power)}`; p.ranks[s.id] = r; }
-      info = `${KIND[s.kind]} · 마나 ${s.mp} · 재사용 ${cur.cd.toFixed(1)}초${s.power ? ` · 위력 ${pow(cur.power)}${nextPow}` : ''}`;
+      info = `${KIND[s.kind]} · 마나 ${s.mp}${s.hpCost ? ` · 체력 ${Math.round(s.hpCost * 100)}%` : ''} · 재사용 ${cur.cd.toFixed(1)}초${s.power ? ` · 위력 ${pow(cur.power)}${nextPow}` : ''}`;
     }
     const slotBtns = s.type === 'passive' || locked ? '' : `<div class="sl">${Array.from({ length: SLOT_COUNT }, (_, i) =>
       `<button data-slot="${i}" data-id="${s.id}" class="${p.slots[i] === s.id ? 'on' : ''}" aria-label="${i + 1}번 칸">${i + 1}</button>`).join('')}</div>`;
@@ -71,16 +82,37 @@ export class SkillWindow {
       <div class="btns">${up}${slotBtns}</div></div>`;
   }
 
+  private branchTab(g: Game) {
+    const p = g.player, cur = g.branchDef();
+    const head = p.level < ADV_LEVEL
+      ? `<p class="adv-note">Lv.${ADV_LEVEL}이 되면 세 갈래 가운데 하나를 골라 전직합니다. 갈래마다 새 스킬 4개와 패시브 2개를 배웁니다. 지금 Lv.${p.level}</p>`
+      : cur ? `<p class="adv-note">지금 <b style="color:${hex(cur.color)}">${cur.name}</b>의 길을 걷고 있습니다. 다른 갈래로 바꾸려면 ${respecCost(p.level)} 골드가 듭니다.</p>`
+        : '<p class="adv-note on">전직할 수 있습니다! 걸어갈 길을 고르세요.</p>';
+    return head + (this.msg ? `<p class="adv-msg">${esc(this.msg)}</p>` : '') + `<div class="adv-cards">${p.cls.branches.map((b) => {
+      const mine = b.id === p.branch;
+      const btn = mine ? '<span class="adv-cur">지금 갈래</span>' : `<button class="primary" data-branch="${b.id}" ${p.level < ADV_LEVEL ? 'disabled' : ''}>${p.branch ? '이 갈래로 바꾸기' : '이 길을 걷는다'}</button>`;
+      return `<div class="adv-card${mine ? ' mine' : ''}" style="--bc:${hex(b.color)}">
+        <h3>${b.name}<small>${b.role}</small></h3><p>${esc(b.desc)}</p><p class="perk">전직 보너스 · ${b.perk}</p>
+        <div class="adv-sk">${[...b.skills, ...b.passives].map((s) => `<div title="${esc(s.desc)}"><img src="${iconUrl(s.id)}" alt=""><span>${esc(s.name)}<small>Lv.${s.req}${s.type === 'passive' ? ' · 패시브' : ''}</small></span></div>`).join('')}</div>
+        ${btn}</div>`;
+    }).join('')}</div>`;
+  }
+
   render() {
     const g = this.game();
     if (!g) return;
     const p = g.player, c = p.cls;
     $('spCount').textContent = String(p.skillPoints);
     $('slotBar').innerHTML = p.slots.map((id, i) => `<button data-i="${i}" title="${id ? '눌러서 비우기' : '빈 칸'}" style="${id ? `background-image:url(${iconUrl(id)})` : ''}">${id ? '' : '+'}<span>${i + 1}</span></button>`).join('');
-    $('skTabs').innerHTML = (['active', 'passive'] as const).map((t) => `<button data-tab="${t}" class="${this.tab === t ? 'on' : ''}">${t === 'active' ? '액티브' : '패시브'}</button>`).join('');
-    const list = this.tab === 'active' ? c.skills : c.passives;
+    const tabName = { active: '액티브', passive: '패시브', branch: g.canAdvance() ? '전직 !' : '전직' };
+    $('skTabs').innerHTML = (['active', 'passive', 'branch'] as const).map((t) => `<button data-tab="${t}" class="${this.tab === t ? 'on' : ''}${t === 'branch' && g.canAdvance() ? ' glow' : ''}">${tabName[t]}</button>`).join('');
+    if (this.tab === 'branch') { $('skList').innerHTML = this.branchTab(g); return; }
+    const br = g.branchDef();
+    const base = this.tab === 'active' ? c.skills : c.passives;
+    const extra = br ? (this.tab === 'active' ? br.skills : br.passives) : [];
     $('skList').innerHTML = (this.tab === 'active' ? `<div class="srow"><img src="${iconUrl(c.attack.id)}" alt=""><div><b>${c.attack.name}</b><span class="rk">기본 공격</span><small>${c.attack.desc}</small></div></div>` : '')
-      + list.map((s) => this.row(g, s)).join('');
+      + base.map((s) => this.row(g, s)).join('')
+      + (br ? `<div class="sk-sep" style="--bc:${hex(br.color)}">${br.name} 스킬</div>` + extra.map((s) => this.row(g, s)).join('') : '');
   }
 }
 

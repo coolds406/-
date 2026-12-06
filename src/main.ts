@@ -33,6 +33,7 @@ dlg.onShop = (n) => { paused = true; shop.show(n); };
 // 대화 중 퀘스트 알림이 생기면 바로 보여 준다
 const flushEvents = () => { if (!game) return; for (const e of game.events) { scene.handle(e); hud.handle(e); } game.events.length = 0; };
 document.getElementById('dlgOpts')!.addEventListener('click', () => setTimeout(flushEvents, 0));
+addEventListener('ashen:flush', () => setTimeout(flushEvents, 0));
 const anyOpen = () => shop.open || inv.open || skillWin.open || wpWin.open || dlg.open || qlog.open;
 addEventListener('ashen:save', () => { if (game) writeSave(game); });
 
@@ -46,7 +47,7 @@ function renderCards() {
       <h3>${c.name}</h3><span class="t">${c.title}</span>
       <p>${c.desc}</p>
       <div class="sk">${[c.attack, ...c.skills.slice(0, 4)].map((k) => `<span>${k.name}</span>`).join('')}<span>+ 액티브 ${c.skills.length}개 · 패시브 ${c.passives.length}개</span></div>
-      <div class="br">전직 예정 · ${c.branches.map((b) => `<b>${b.name}</b>(${b.desc})`).join(' / ')}</div>
+      <div class="br">Lv.10 전직 · ${c.branches.map((b) => `<b>${b.name}</b>(${b.role})`).join(' / ')}</div>
     </button>`;
   }).join('');
   $('cards').querySelectorAll<HTMLButtonElement>('.card').forEach((b) => b.addEventListener('click', () => start(CLASSES.find((c) => c.id === b.dataset.id)!)));

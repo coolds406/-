@@ -1,4 +1,5 @@
 import type { ClassDef, SkillDef } from '../core/types';
+import { BRANCHES } from './branches';
 
 // 직업 데이터. 밸런스 조정은 이 파일의 숫자만 바꾸면 된다.
 // 스킬 배우는 레벨: 액티브 1·3·5·7·10·13·18, 패시브 2·4·8·12
@@ -11,6 +12,7 @@ export const rankMult = (r: number) => 1 + 0.15 * (Math.max(1, r) - 1);
 
 export const CLASSES: ClassDef[] = [
   {
+    branches: BRANCHES.warrior,
     id: 'warrior', name: '전사', title: '최전선의 방패이자 칼날', color: 0xc2523a,
     hp: 180, mp: 60, atk: 14, def: 8, speed: 5.2, crit: 0.08, critDmg: 1.6,
     growth: { hp: 22, mp: 4, atk: 2.4, def: 1.4 }, ranged: false,
@@ -31,9 +33,9 @@ export const CLASSES: ClassDef[] = [
       P('wp4', '피의 갈망', 12, '준 피해의 1.5%를 체력으로 흡수 / 단계', { leech: 0.015 }),
     ],
     desc: '높은 체력과 방어력으로 적을 끌어안고 근접에서 큰 피해를 준다.',
-    branches: [{ name: '수호기사', desc: '탱커 · 도발과 방어' }, { name: '광전사', desc: '딜러 · 체력을 깎아 공격' }],
   },
   {
+    branches: BRANCHES.rogue,
     id: 'rogue', name: '도적', title: '그림자 속의 치명타', color: 0x6b5bd6,
     hp: 130, mp: 70, atk: 13, def: 4, speed: 6.4, crit: 0.25, critDmg: 2.0,
     growth: { hp: 15, mp: 5, atk: 2.6, def: 0.8 }, ranged: false,
@@ -54,9 +56,9 @@ export const CLASSES: ClassDef[] = [
       P('rp4', '그림자 걸음', 12, '공격 회피 +2% / 단계', { dodge: 0.02 }),
     ],
     desc: '빠른 몸놀림과 높은 치명타. 은신으로 위기를 벗어나고 급소를 노린다.',
-    branches: [{ name: '암살자', desc: '단일 대상 폭발 피해' }, { name: '그림자무희', desc: '은신 · 연속 공격' }],
   },
   {
+    branches: BRANCHES.archer,
     id: 'archer', name: '궁수', title: '먼 곳에서 끝내는 자', color: 0x4f9a5a,
     hp: 120, mp: 80, atk: 13, def: 4, speed: 5.8, crit: 0.15, critDmg: 1.8,
     growth: { hp: 14, mp: 6, atk: 2.5, def: 0.8 }, ranged: true,
@@ -77,9 +79,9 @@ export const CLASSES: ClassDef[] = [
       P('ap4', '급소 사격', 12, '치명타 피해 +8% / 단계', { critDmg: 0.08 }),
     ],
     desc: '긴 사거리와 관통 사격. 적을 끌고 다니며 거리를 지키는 것이 핵심.',
-    branches: [{ name: '명사수', desc: '저격 · 단일 치명타' }, { name: '사냥꾼', desc: '덫과 다중 사격' }],
   },
   {
+    branches: BRANCHES.mage,
     id: 'mage', name: '마법사', title: '원소와 빛과 어둠을 다루는 자', color: 0x3f7fd9,
     hp: 110, mp: 140, atk: 15, def: 3, speed: 5.4, crit: 0.1, critDmg: 1.7,
     growth: { hp: 12, mp: 12, atk: 2.8, def: 0.6 }, ranged: true,
@@ -100,10 +102,9 @@ export const CLASSES: ClassDef[] = [
       P('mp4', '비전 갑옷', 12, '최대 체력 +6% / 단계', { hpPct: 0.06 }),
     ],
     desc: '공격 마법, 치유, 흑마법을 모두 다룬다. 몸은 약하지만 범위 화력이 가장 강하다.',
-    branches: [{ name: '원소술사', desc: '공격 마법' }, { name: '사제', desc: '치유 · 보호' }, { name: '흑마법사', desc: '저주 · 흡혈' }],
   },
 ];
 
 export const classById = (id: string) => CLASSES.find((c) => c.id === id) ?? CLASSES[0];
-export const skillById = (cls: ClassDef, id: string) => [cls.attack, ...cls.skills, ...cls.passives].find((s) => s.id === id);
+export const skillById = (cls: ClassDef, id: string) => [cls.attack, ...cls.skills, ...cls.passives, ...cls.branches.flatMap((b) => [...b.skills, ...b.passives])].find((s) => s.id === id);
 export const iconUrl = (id: string) => `icons/${id}.webp`;

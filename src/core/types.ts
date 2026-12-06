@@ -19,7 +19,8 @@ export type SkillKind =
   | 'rain'       // 지정 지점에 여러 번 떨어지는 공격
   | 'chain'      // 적 사이를 튀는 번개
   | 'volley'     // 주변 여러 적에게 각각 투사체
-  | 'meteor';    // 잠시 뒤 떨어지는 큰 폭발
+  | 'meteor'     // 잠시 뒤 떨어지는 큰 폭발
+  | 'field';     // 한동안 남아 주기적으로 피해(·회복)를 주는 장판
 
 export type PassiveStat = 'hpPct' | 'mpPct' | 'atkPct' | 'defPct' | 'crit' | 'critDmg' | 'speedPct' | 'leech' | 'dodge' | 'mpRegenPct';
 
@@ -43,12 +44,30 @@ export interface SkillDef {
   role: 'attack' | 'aoe' | 'mobility' | 'survival' | 'buff'; // 자동전투 AI가 사용 시점을 정할 때 사용
   type?: 'active' | 'passive';
   req?: number;      // 배우는 레벨
-  buff?: 'guard' | 'stealth' | 'rage' | 'barrier';
+  buff?: 'guard' | 'stealth' | 'rage' | 'barrier' | 'haste';
   slow?: number;     // 맞은 적 둔화(초)
   dot?: number;      // 3초 동안 들어가는 지속 피해 (공격력 배율)
   hits?: number;     // whirl/rain 타격 횟수
   delay?: number;    // meteor 낙하 시간
   passive?: Partial<Record<PassiveStat, number>>; // 패시브: 1단계당 증가량
+  // 전직 스킬용
+  selfHeal?: number;  // 쓰면 최대 체력의 이 비율만큼 회복
+  hpCost?: number;    // 쓸 때 최대 체력의 이 비율을 바친다
+  guardT?: number;    // 쓰고 나서 이 시간 동안 받는 피해 감소
+  execute?: number;   // 체력 35% 아래 적에게 (1 + execute)배 피해
+  sureCrit?: boolean; // 반드시 치명타
+  holy?: boolean;     // 빛 계열 연출
+  bolt?: boolean;     // 벼락 연출 (rain)
+  shockFx?: boolean;  // 땅 부수기 연출 (nova)
+  field?: { every: number; style: FieldStyle; heal?: number };
+}
+export type FieldStyle = 'fire' | 'poison' | 'holy' | 'frost' | 'dark' | 'trap';
+
+// 전직 갈래
+export interface BranchDef {
+  id: string; name: string; role: string; desc: string; perk: string; color: number;
+  bonus: Partial<Record<PassiveStat, number>>; // 전직하면 바로 붙는 능력치
+  skills: SkillDef[]; passives: SkillDef[];
 }
 
 export interface Growth { hp: number; mp: number; atk: number; def: number }
@@ -66,7 +85,7 @@ export interface ClassDef {
   skills: SkillDef[];     // 액티브 (배우는 레벨 순)
   passives: SkillDef[];
   desc: string;
-  branches: { name: string; desc: string }[];
+  branches: BranchDef[];
 }
 
 export type Rarity = 'common' | 'magic' | 'rare' | 'legendary';
@@ -128,6 +147,8 @@ export interface Player extends Unit {
   kills: number;
   dead: boolean;
   vel: Vec;              // 실제 이동 속도 (가속·감속이 반영됨)
+  branch: string | null; // 전직한 갈래
+  haste: number;         // 가속 버프 남은 시간
 }
 
 export type MonsterKind = 'minion' | 'stalker' | 'caster' | 'warden'
@@ -184,12 +205,12 @@ export interface Drop {
 }
 
 export type FxKind = 'slash' | 'ring' | 'blast' | 'dash' | 'heal' | 'drain' | 'smoke' | 'slam' | 'whirl' | 'chain' | 'meteorWarn' | 'meteor' | 'rainDrop'
-  | 'buff' | 'frost' | 'shock' | 'hit' | 'portal' | 'teleport';
+  | 'buff' | 'frost' | 'shock' | 'hit' | 'portal' | 'teleport' | 'field' | 'holy' | 'bolt' | 'advance';
 
 export type GameEvent =
   | { type: 'damage'; pos: Vec; amount: number; crit: boolean; toPlayer: boolean }
   | { type: 'heal'; pos: Vec; amount: number }
-  | { type: 'fx'; fx: FxKind; pos: Vec; radius: number; color: number; angle?: number; arc?: number; to?: Vec[]; skill?: string; t?: number }
+  | { type: 'fx'; fx: FxKind; pos: Vec; radius: number; color: number; angle?: number; arc?: number; to?: Vec[]; skill?: string; t?: number; style?: FieldStyle }
   | { type: 'death'; id: number; pos: Vec; boss: boolean }
   | { type: 'levelup'; level: number }
   | { type: 'loot'; text: string; rarity?: Rarity }

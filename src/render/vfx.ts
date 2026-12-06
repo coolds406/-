@@ -479,6 +479,83 @@ export class Vfx {
     }
   }
 
+
+  // ── 전직 스킬 ──
+  // 장판: 바닥에 빛나는 원과 계속 피어오르는 입자 (불·독·빛·서리·어둠·덫)
+  field(pos: Vec, color: number, r: number, life: number, style = 'fire') {
+    const tex = style === 'trap' ? TEX.ring : TEX.rune;
+    const ring = this.ground(tex, color, r * 1.05, pos, 0.07, 0.9);
+    const disc = this.ground(TEX.disc, color, r, pos, 0.06, style === 'dark' || style === 'poison' ? 0.55 : 0.4, style === 'dark' ? THREE.NormalBlending : ADD);
+    if (style === 'dark') (disc.material as THREE.MeshBasicMaterial).color.setRGB(0.12, 0.02, 0.2);
+    let acc = 0;
+    this.add(life, [ring, disc], (k, dt, e) => {
+      const fade = Math.min(1, e.t * 4) * Math.min(1, (1 - k) * life * 2);
+      ring.rotation.y = e.t * (style === 'holy' ? 0.6 : 1.2);
+      (ring.material as THREE.MeshBasicMaterial).opacity = 0.85 * fade;
+      (disc.material as THREE.MeshBasicMaterial).opacity = (style === 'dark' || style === 'poison' ? 0.55 : 0.4) * fade;
+      acc += dt * r * r * 3;
+      while (acc > 1) {
+        acc -= 1;
+        const a = Math.random() * Math.PI * 2, d = Math.sqrt(Math.random()) * r, at = V(pos.x + Math.sin(a) * d, 0.1, pos.z + Math.cos(a) * d);
+        if (style === 'fire') this.glow.emit(at, { color: bright(Math.random() < 0.3 ? 0xffd060 : color, 2), size: rnd(0.5, 1.1), life: rnd(0.4, 0.8), vel: V(0, rnd(2, 4.5), 0), grow: -0.6 });
+        else if (style === 'poison' || style === 'dark') this.smoke.emit(at, { color: style === 'poison' ? 0x4a8a2a : 0x3a1a5a, size: rnd(1.2, 2.2), life: rnd(0.8, 1.4), vel: V(rnd(-0.3, 0.3), rnd(0.3, 0.9), rnd(-0.3, 0.3)), grow: 1, alpha: 0.4 });
+        else if (style === 'frost') this.glow.emit(V(at.x + rnd(-1, 1), rnd(2, 5), at.z + rnd(-1, 1)), { color: new THREE.Color(0.8, 0.95, 1).multiplyScalar(1.6), size: rnd(0.15, 0.3), life: 0.6, vel: V(rnd(-3, 3), -6, rnd(-3, 3)) });
+        else if (style === 'holy') this.glow.emit(at, { color: bright(color, 1.8), size: rnd(0.25, 0.5), life: rnd(0.8, 1.3), vel: V(0, rnd(1, 2.5), 0) });
+        else this.glow.emit(V(at.x, 0.3, at.z), { color: bright(color, 1.3), size: 0.2, life: 0.4, vel: V(0, 0.5, 0) });
+        if (style === 'dark' && Math.random() < 0.3) this.glow.emit(at, { color: bright(color, 1.6), size: 0.3, life: 0.8, vel: V(0, 1.5, 0) });
+      }
+    });
+    if (style === 'holy') this.heal(pos, color, r * 0.6);
+    else this.shockwave(pos, color, r, 0.45);
+  }
+
+  // 하늘에서 내리꽂는 빛기둥
+  holy(pos: Vec, color: number, r: number) {
+    const col = this.pillar(color, r * 0.45, 16, pos);
+    const core = this.pillar(0xffffff, r * 0.18, 16, pos);
+    this.add(0.7, [col, core], (k) => {
+      const w = k < 0.15 ? k / 0.15 : 1 - (k - 0.15) / 0.85;
+      col.scale.set(w * 1.3, 1, w * 1.3); core.scale.set(w, 1, w);
+      (col.material as THREE.MeshBasicMaterial).opacity = 0.9 * w; (core.material as THREE.MeshBasicMaterial).opacity = w;
+    });
+    this.flash(pos, color, r * 2.6, 1.5, 0.4);
+    this.shockwave(pos, color, r * 1.2, 0.7);
+    this.add(1.6, [this.ground(TEX.rune, color, r * 1.1, pos, 0.07, 1)], (k, _d, e) => { e.objs[0].rotation.y = k * 2; ((e.objs[0] as THREE.Mesh).material as THREE.MeshBasicMaterial).opacity = 1 - k; });
+    for (let i = 0; i < 60; i++) {
+      const a = Math.random() * Math.PI * 2, s = rnd(1, r * 2);
+      this.glow.emit(V(pos.x, 0.5, pos.z), { color: bright(color, 2), size: rnd(0.3, 0.6), life: rnd(0.6, 1.1), vel: V(Math.sin(a) * s, rnd(1, 6), Math.cos(a) * s), drag: 2 });
+    }
+    this.shake = Math.max(this.shake, 0.8);
+  }
+
+  // 벼락
+  strike(pos: Vec, color: number, r: number) {
+    const path: Vec[] = [];
+    const top = V(pos.x + rnd(-2, 2), 18, pos.z + rnd(-2, 2));
+    const pts: THREE.Vector3[] = [];
+    for (let i = 0; i <= 10; i++) { const t = i / 10; pts.push(V(top.x + (pos.x - top.x) * t + (i && i < 10 ? rnd(-0.8, 0.8) : 0), top.y * (1 - t), top.z + (pos.z - top.z) * t + (i && i < 10 ? rnd(-0.8, 0.8) : 0))); }
+    void path;
+    const objs: THREE.Object3D[] = [];
+    for (const [w, c, o] of [[0.35, color, 0.6], [0.1, 0xffffff, 1]] as const) {
+      const tube = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, false, 'catmullrom', 0), 20, w, 5, false), new THREE.MeshBasicMaterial({ color: bright(c, 2), transparent: true, opacity: o, blending: ADD, depthWrite: false, fog: false }));
+      objs.push(tube);
+    }
+    this.add(0.22, objs, (k) => objs.forEach((o, i) => { ((o as THREE.Mesh).material as THREE.MeshBasicMaterial).opacity = (i ? 1 : 0.6) * (1 - k) * (Math.random() < 0.3 ? 0.2 : 1); }));
+    this.flash(pos, color, r * 1.8, 0.8, 0.2);
+    this.sparks(pos, color, 16, 5, 0.3, 3, 0.3, 0.4);
+    this.shockwave(pos, color, r * 0.6, 0.3);
+    this.shake = Math.max(this.shake, 0.25);
+  }
+
+  // 전직: 발밑의 큰 마법진과 위로 솟는 빛
+  advance(pos: Vec, color: number) {
+    this.teleport(pos, color);
+    this.heal(pos, color, 3);
+    this.add(2.2, [this.ground(TEX.rune, color, 4, pos, 0.08, 1)], (k, _d, e) => { e.objs[0].rotation.y = -k * 4; e.objs[0].scale.setScalar(0.5 + k); ((e.objs[0] as THREE.Mesh).material as THREE.MeshBasicMaterial).opacity = 1 - k; });
+    this.sparks(pos, color, 120, 5, 0.5, 8, 0.45, 1.4, 3);
+    this.shake = Math.max(this.shake, 0.6);
+  }
+
   // 투사체 꼬리
   trail(p: THREE.Vector3, color: number, size: number) {
     this.glow.emit(p.clone().add(V(rnd(-0.08, 0.08), rnd(-0.08, 0.08), rnd(-0.08, 0.08))), { color: bright(color, 1.6), size, life: 0.3, grow: -0.5 });

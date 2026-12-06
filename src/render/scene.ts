@@ -10,7 +10,8 @@ import { BANDIT_CAMP, BOSSES, CAMP, CAMPFIRES, LAKE, MAPS, NPCS, PASSES, TENTS, 
 import { TEX, Vfx } from './vfx';
 import { seeded } from '../core/rng';
 import { cloneProp, get } from './assets';
-import { COMBAT_IDLE, COMBO, GAIT, HA, makeHero, makeMonster, MONSTER_LOOK, SKILL_ANIM, type Rig } from './models';
+import { COMBAT_IDLE, COMBO, GAIT, HA, makeHero, makeMonster, MONSTER_LOOK, SKILL_ANIM, skillAnim, type Rig } from './models';
+import { classById, skillById } from '../data/classes';
 import type { HumanAnimator } from './assets';
 import { bake, buildNpcs, buildTown, label, type NpcRig, type Roof } from './town';
 
@@ -732,6 +733,7 @@ export class Scene3D {
     if (e.type === 'cast' && this.hero) {
       const cls = this.hero.anim as HumanAnimator, mo = this.heroMo;
       let a = SKILL_ANIM[e.skill];
+      if (!a) { const sk = skillById(classById(this.heroCls), e.skill); if (sk) a = skillAnim(this.heroCls, sk); }
       if (/^[wram]0$/.test(e.skill)) { // 기본 공격: 연속으로 누르면 다음 동작으로 이어진다
         const list = COMBO[this.heroCls];
         if (mo.comboT <= 0) mo.combo = 0;
@@ -780,6 +782,10 @@ export class Scene3D {
       case 'shock': v.shock(pos, c, r); break;
       case 'hit': v.hit(pos, c); break;
       case 'portal': case 'teleport': v.teleport(pos, c); break;
+      case 'field': v.field(pos, c, r, e.t ?? 5, e.style); break;
+      case 'holy': v.holy(pos, c, r); break;
+      case 'bolt': v.strike(pos, c, r); break;
+      case 'advance': v.advance(pos, c); break;
     }
   }
 }

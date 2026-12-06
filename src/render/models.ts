@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { ClassId, MonsterKind } from '../core/types';
+import type { ClassId, MonsterKind, SkillDef } from '../core/types';
 import { Animator, attach, cloneChar, composeHuman, HumanAnimator, pieceSized, type AnyAnimator, type HumanSpec } from './assets';
 
 // 직업·몬스터별 모델 파일과 동작(애니메이션) 이름.
@@ -51,6 +51,23 @@ export const SKILL_ANIM: Record<string, SA> = {
   m1: ['Spell_Simple_Shoot', 1.2], m2: ['Spell_Simple_Enter', 1.4, { upper: true }], m3: ['Spell_Simple_Shoot', 1.5],
   m4: ['Spell_Simple_Enter', 1.6], m5: ['Spell_Simple_Enter', 1.8], m6: ['Spell_Simple_Enter', 1.4, { upper: true }], m7: ['Spell_Simple_Enter', 1.0],
 };
+// 표에 없는 스킬(전직 스킬)은 직업과 스킬 종류로 동작을 고른다
+export function skillAnim(cls: ClassId, s: SkillDef): SA {
+  const w = cls === 'warrior', r = cls === 'rogue', a = cls === 'archer';
+  switch (s.kind) {
+    case 'melee': return (s.count ?? 1) > 1 ? (w ? ['Sword_Regular_Combo', 1.9] : ['Melee_Hook', 1.5]) : w ? ['Sword_Regular_C', 1.7] : ['Punch_Cross', 1.6];
+    case 'projectile': return a ? ['Pistol_Shoot', 1.1] : w ? ['Sword_Regular_B', 1.6] : r ? ['OverhandThrow', 1.6] : ['Spell_Simple_Shoot', 1.3];
+    case 'nova': return w ? ['Sword_Regular_Combo', 1.9] : ['Spell_Simple_Enter', 1.6];
+    case 'dash': return w ? ['Sword_Dash_RM', 1.5, { full: true }] : ['Roll', 1.7, { full: true }];
+    case 'leap': return ['NinjaJump_Land', 1.6, { full: true }];
+    case 'whirl': return ['Sword_Regular_Combo', 2.2];
+    case 'volley': return ['Pistol_Shoot', 2.4];
+    case 'buff': case 'heal': return w || a ? ['Idle_Rail_Call', 1.5, { upper: true }] : ['Spell_Simple_Enter', 1.4, { upper: true }];
+    case 'drain': return ['Spell_Simple_Enter', 1.6];
+    default: return a ? ['Spell_Simple_Shoot', 1.4] : w ? ['Idle_Rail_Call', 1.5, { upper: true }] : r ? ['OverhandThrow', 1.5] : ['Spell_Simple_Enter', 1.4];
+  }
+}
+
 // 기본 공격 연속기: 이어서 누르면 다음 동작, 멈추면 마무리(회수) 동작으로 자연스럽게 돌아간다
 export const COMBO: Record<ClassId, SA[]> = {
   warrior: [['Sword_Regular_A', 1.5, { then: ['Sword_Regular_A_Rec', 1.4] }], ['Sword_Regular_B', 1.5, { then: ['Sword_Regular_B_Rec', 1.4] }], ['Sword_Regular_C', 1.9]],

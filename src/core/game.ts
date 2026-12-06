@@ -5,6 +5,7 @@ import { rand } from './rng';
 import { BOSSES, inRect, inSafe, inTown, levelAt, makeProps, mapOf, npcVisible, NPCS, PASSES, resolve, SPAWN_POINT, spawnCamps, WAYPOINTS, zoneAt, type BossDef, type NpcDef, type Prop, type Waypoint } from './world';
 import { QUESTS, questById, type ChoiceOpt, type QuestDef } from './quests';
 import { MAX_RANK, rankMult } from '../data/classes';
+import { ADV_LEVEL, branchOf, respecCost } from '../data/branches';
 import { buyPrice, enhanceCost, ENH_RATE, itemName, itemScore, itemSize, makeItem, MAX_PLUS, rollRarity, RARITY_NAME, sellPrice, eff } from './loot';
 import type { SaveData } from './save';
 
@@ -37,6 +38,9 @@ export class Game {
   portal: { field: Vec; town: Vec } | null = null; // 열려 있는 마을 포탈 (필드 쪽 위치)
   private pending: { t: number; kind: 'strike' | 'shot'; pos: Vec; s: SkillDef; fx: string }[] = [];
   private rageAmt = 0;
+  private hasteAmt = 0;
+  // 장판 (성역 · 독 웅덩이 · 불바다 …)
+  fields: { pos: Vec; s: SkillDef; t: number; next: number }[] = [];
   private stockLevel = 0;
   private marketT = 0;
   private nextId = 1;
@@ -48,7 +52,7 @@ export class Game {
       gold: save?.gold ?? 0, potions: save?.potions ?? 5, potionCd: 0, cds: {}, attackTimer: 0, actionLock: 0, swing: 0,
       guard: 0, stealth: 0, dash: null, equip: save?.equip ?? {}, bag: [], kills: save?.kills ?? 0, dead: false,
       ranks: { ...(save?.ranks ?? {}) }, slots: save?.slots ?? Array(SLOT_COUNT).fill(null), skillPoints: save?.skillPoints ?? Math.max(0, (save?.level ?? 1) - 1),
-      rage: 0, barrier: 0, bonus: {}, whirl: null, vel: { x: 0, z: 0 },
+      rage: 0, barrier: 0, bonus: {}, whirl: null, vel: { x: 0, z: 0 }, branch: save?.branch ?? null, haste: 0,
     };
     while (this.player.slots.length < SLOT_COUNT) this.player.slots.push(null);
     for (const it of save?.bag ?? []) this.toBag(it, it.gx, it.gy);
@@ -77,10 +81,11 @@ export class Game {
     p.def = Math.round(c.def + g.def * l + sum('def'));
     // 패시브 스킬: 단계 × 1단계당 증가량
     const b: Record<string, number> = {};
-    for (const s of c.passives) {
+    for (const s of this.passiveSkills()) {
       const r = p.ranks[s.id] ?? 0;
       if (r > 0) for (const [k, v] of Object.entries(s.passive ?? {})) b[k] = (b[k] ?? 0) + v * r;
     }
+    for (const [k, v] of Object.entries(this.branchDef()?.bonus ?? {})) b[k] = (b[k] ?? 0) + v;
     p.bonus = b;
     if (this.flags?.has('shrineBlessing')) { b.hpPct = (b.hpPct ?? 0) + 0.05; b.atkPct = (b.atkPct ?? 0) + 0.05; }
     p.maxHp = Math.round(p.maxHp * (1 + (b.hpPct ?? 0)));
@@ -97,10 +102,42 @@ export class Game {
   // ───────── 스킬 배우기 · 단계 · 스킬 바 ─────────
   rank(id: string) { return this.player.ranks[id] ?? 0; }
 
+  // ───────── 전직 ─────────
+  branchDef() { return branchOf(this.player.cls.id, this.player.branch); }
+  activeSkills() { return [...this.player.cls.skills, ...(this.branchDef()?.skills ?? [])]; }
+  passiveSkills() { return [...this.player.cls.passives, ...(this.branchDef()?.passives ?? [])]; }
+  canAdvance() { return this.player.level >= ADV_LEVEL && !this.player.branch; }
+  // 갈래 고르기 (처음은 무료, 바꿀 때는 골드)
+  chooseBranch(id: string): { ok: boolean; msg: string } {
+    const p = this.player, b = branchOf(p.cls.id, id);
+    if (!b) return { ok: false, msg: '없는 갈래입니다.' };
+    if (p.level < ADV_LEVEL) return { ok: false, msg: `Lv.${ADV_LEVEL}부터 전직할 수 있습니다.` };
+    if (p.branch === id) return { ok: false, msg: '이미 이 길을 걷고 있습니다.' };
+    if (p.branch) {
+      const cost = respecCost(p.level);
+      if (p.gold < cost) return { ok: false, msg: `갈래를 바꾸려면 ${cost} 골드가 필요합니다.` };
+      p.gold -= cost;
+      // 예전 갈래 스킬: 올린 단계만큼 포인트를 돌려받고 스킬 바에서 뺀다
+      const old = this.branchDef()!;
+      for (const s of [...old.skills, ...old.passives]) {
+        const r = this.rank(s.id);
+        if (r > 1) p.skillPoints += r - 1;
+        delete p.ranks[s.id];
+        const i = p.slots.indexOf(s.id); if (i >= 0) p.slots[i] = null;
+      }
+    }
+    p.branch = id;
+    this.learnUpTo();
+    this.recalc();
+    p.hp = p.maxHp; p.mp = p.maxMp;
+    this.events.push({ type: 'fx', fx: 'advance', pos: { ...p.pos }, radius: 3, color: b.color }, { type: 'toast', text: `전직: ${b.name}` });
+    return { ok: true, msg: `${b.name}의 길을 걷기 시작했습니다.` };
+  }
+
   // 레벨에 도달한 스킬을 자동으로 배운다 (1단계). 새 액티브 스킬은 빈 스킬 칸에 넣는다
   private learnUpTo(silent = false) {
     const p = this.player;
-    for (const s of [...p.cls.skills, ...p.cls.passives]) {
+    for (const s of [...this.activeSkills(), ...this.passiveSkills()]) {
       if ((s.req ?? 1) > p.level || this.rank(s.id) > 0) continue;
       p.ranks[s.id] = 1;
       if (s.type !== 'passive' && !p.slots.includes(s.id)) {
@@ -129,7 +166,7 @@ export class Game {
 
   skillAt(i: number): SkillDef | undefined {
     const id = this.player.slots[i];
-    return id ? this.player.cls.skills.find((s) => s.id === id) : undefined;
+    return id ? this.activeSkills().find((s) => s.id === id) : undefined;
   }
 
   // 단계가 반영된 스킬 (피해 배율 증가, 재사용 대기시간 약간 감소)
@@ -205,6 +242,7 @@ export class Game {
     this.spawn(dt);
     this.updateMarket(dt);
     this.updatePending(dt);
+    this.updateFields(dt);
     this.updatePortals();
     if (!p.dead) this.updateQuestsWorld();
     const z = zoneAt(p.pos);
@@ -232,6 +270,7 @@ export class Game {
     p.guard = Math.max(0, p.guard - dt);
     p.stealth = Math.max(0, p.stealth - dt);
     p.rage = Math.max(0, p.rage - dt);
+    p.haste = Math.max(0, p.haste - dt);
     p.mp = Math.min(p.maxMp, p.mp + (2 + p.maxMp * 0.015) * (1 + (p.bonus.mpRegenPct ?? 0)) * dt);
     p.hp = Math.min(p.maxHp, p.hp + p.maxHp * 0.004 * dt);
 
@@ -242,7 +281,7 @@ export class Game {
     const m = input.move, ml = Math.hypot(m.x, m.z);
     let want = { x: 0, z: 0 };
     if (ml > 0.05) {
-      const sp = p.speed * (p.whirl ? 0.75 : p.actionLock > 0 ? 0.35 : 1) * Math.min(1, ml);
+      const sp = p.speed * (p.haste > 0 ? 1 + this.hasteAmt : 1) * (p.whirl ? 0.75 : p.actionLock > 0 ? 0.35 : 1) * Math.min(1, ml);
       want = { x: (m.x / ml) * sp, z: (m.z / ml) * sp };
       if (p.actionLock <= 0) p.facing = angleOf(m);
     }
@@ -274,7 +313,7 @@ export class Game {
       }
     }
     if (input.attack && !p.whirl && p.attackTimer <= 0 && p.actionLock <= 0.05) {
-      if (this.cast(p.cls.attack)) { p.attackTimer = p.cls.attack.cd; this.events.push({ type: 'cast', skill: p.cls.attack.id }); }
+      if (this.cast(p.cls.attack)) { p.attackTimer = p.cls.attack.cd / (p.haste > 0 ? 1 + this.hasteAmt : 1); this.events.push({ type: 'cast', skill: p.cls.attack.id }); }
     }
   }
 
@@ -333,6 +372,23 @@ export class Game {
     this.pending = keep;
   }
 
+  private updateFields(dt: number) {
+    if (!this.fields.length) return;
+    const p = this.player;
+    for (const f of this.fields) {
+      f.t -= dt; f.next -= dt;
+      if (f.next > 0) continue;
+      const s = f.s, r = s.radius ?? 3;
+      f.next += s.field?.every ?? 0.5;
+      for (const m of [...this.monsters]) if (dist(m.pos, f.pos) < r + m.radius) this.hitMonster(m, s.power, undefined, s);
+      if (s.field?.heal && !p.dead && dist(p.pos, f.pos) < r) {
+        const amt = Math.round(p.maxHp * s.field.heal);
+        if (p.hp < p.maxHp) { p.hp = Math.min(p.maxHp, p.hp + amt); this.events.push({ type: 'heal', pos: { ...p.pos }, amount: amt }); }
+      }
+    }
+    this.fields = this.fields.filter((f) => f.t > 0);
+  }
+
   private shoot(s: SkillDef, a: number, speed: number) {
     const p = this.player, d = fromAngle(a);
     this.projectiles.push({
@@ -354,6 +410,18 @@ export class Game {
   // 스킬 사용. 대상이 필요한데 없으면 false
   private cast(s: SkillDef): boolean {
     const p = this.player;
+    if (s.hpCost && p.hp <= p.maxHp * s.hpCost + 1) { this.events.push({ type: 'toast', text: '체력이 모자랍니다' }); return false; }
+    const ok = this.castInner(s);
+    if (ok) {
+      if (s.hpCost) { const c = Math.round(p.maxHp * s.hpCost); p.hp -= c; this.events.push({ type: 'damage', pos: { ...p.pos }, amount: c, crit: false, toPlayer: true }); }
+      if (s.selfHeal) { const amt = Math.round(p.maxHp * s.selfHeal); p.hp = Math.min(p.maxHp, p.hp + amt); this.events.push({ type: 'heal', pos: { ...p.pos }, amount: amt }); }
+      if (s.guardT) p.guard = Math.max(p.guard, s.guardT);
+    }
+    return ok;
+  }
+
+  private castInner(s: SkillDef): boolean {
+    const p = this.player;
     const reach = Math.max(3, Math.abs(s.range)) * 1.25;
     const target = this.nearest(p.pos, reach);
     if (target && s.kind !== 'dash') p.facing = angleOf(sub(target.pos, p.pos));
@@ -370,7 +438,7 @@ export class Game {
           if (Math.hypot(to.x, to.z) > s.range + m.radius) continue;
           if (Math.abs(angleDiff(angleOf(to), p.facing)) > (s.arc ?? 1.5) / 2) continue;
           any = true;
-          for (let i = 0; i < hits && m.hp > 0; i++) this.hitMonster(m, s.power, undefined, s);
+          for (let i = 0; i < hits && m.hp > 0; i++) this.hitMonster(m, s.power, s.sureCrit || undefined, s);
         }
         this.events.push({ type: 'fx', fx: 'slash', pos: { ...p.pos }, radius: s.range, color: s.color, angle: p.facing, arc: s.arc, skill: s.id, t: hits });
         if (hits > 1) p.actionLock = 0.35;
@@ -385,7 +453,7 @@ export class Game {
       }
       case 'nova': {
         for (const m of [...this.monsters]) if (dist(m.pos, p.pos) < (s.radius ?? 3) + m.radius) this.hitMonster(m, s.power, undefined, s);
-        this.events.push({ type: 'fx', fx: s.id === 'm5' ? 'frost' : s.id === 'r6' ? 'smoke' : 'ring', pos: { ...p.pos }, radius: s.radius ?? 3, color: s.color, skill: s.id });
+        this.events.push({ type: 'fx', fx: s.id === 'm5' ? 'frost' : s.id === 'r6' ? 'smoke' : s.shockFx ? 'shock' : s.holy ? 'holy' : 'ring', pos: { ...p.pos }, radius: s.radius ?? 3, color: s.color, skill: s.id });
         p.swing = 1; p.actionLock = 0.3;
         return true;
       }
@@ -441,6 +509,10 @@ export class Game {
         } else if (s.buff === 'rage') {
           p.rage = dur; this.rageAmt = s.power;
           this.events.push({ type: 'fx', fx: 'buff', pos: { ...p.pos }, radius: s.radius ?? 5, color: s.color, skill: s.id, t: dur });
+        } else if (s.buff === 'haste') {
+          p.haste = dur; this.hasteAmt = s.power;
+          if (p.cls.id === 'rogue') p.stealth = Math.max(p.stealth, 2);
+          this.events.push({ type: 'fx', fx: 'buff', pos: { ...p.pos }, radius: 3, color: s.color, skill: s.id, t: dur });
         } else if (s.buff === 'barrier') {
           p.barrier = Math.round(p.maxHp * s.power);
           this.events.push({ type: 'fx', fx: 'buff', pos: { ...p.pos }, radius: 2.5, color: s.color, skill: s.id, t: dur });
@@ -476,16 +548,22 @@ export class Game {
         this.events.push({ type: 'fx', fx: 'meteorWarn', pos: at, radius: s.radius ?? 3, color: s.color, skill: s.id, t: 0.3 + n * 0.22 });
         for (let i = 0; i < n; i++) {
           const a = Math.random() * Math.PI * 2, r = Math.random() * (s.radius ?? 3) * 0.5;
-          this.pending.push({ t: 0.3 + i * 0.22, kind: 'strike', pos: { x: at.x + Math.sin(a) * r, z: at.z + Math.cos(a) * r }, s, fx: 'rainDrop' });
+          this.pending.push({ t: 0.3 + i * (s.bolt ? 0.16 : 0.22), kind: 'strike', pos: { x: at.x + Math.sin(a) * r * (s.bolt ? 1.8 : 1), z: at.z + Math.cos(a) * r * (s.bolt ? 1.8 : 1) }, s, fx: s.bolt ? 'bolt' : 'rainDrop' });
         }
         p.swing = 1;
         return true;
       }
       case 'meteor': {
         if (!target) return false;
-        const at = { ...target.pos }, delay = s.delay ?? 1;
-        this.events.push({ type: 'fx', fx: 'meteorWarn', pos: at, radius: s.radius ?? 4, color: s.color, skill: s.id, t: delay });
-        this.pending.push({ t: delay, kind: 'strike', pos: at, s, fx: 'meteor' });
+        const n = s.count ?? 1, delay = s.delay ?? 1;
+        // 여러 개면 가까운 적들 위로 나눠 떨어진다
+        const targets = [target, ...this.monsters.filter((m) => m !== target && dist(m.pos, p.pos) < s.range * 1.2).sort((a, b) => b.maxHp - a.maxHp)].slice(0, n);
+        for (let i = 0; i < n; i++) {
+          const tg = targets[i] ?? target, j = i && !targets[i] ? 3 : 0;
+          const at = { x: tg.pos.x + (Math.random() - 0.5) * j, z: tg.pos.z + (Math.random() - 0.5) * j };
+          this.events.push({ type: 'fx', fx: 'meteorWarn', pos: at, radius: s.radius ?? 4, color: s.color, skill: s.id, t: delay + i * 0.35 });
+          this.pending.push({ t: delay + i * 0.35, kind: 'strike', pos: at, s, fx: s.holy ? 'holy' : 'meteor' });
+        }
         p.actionLock = 0.4;
         return true;
       }
@@ -493,6 +571,14 @@ export class Game {
         if (!target) return false;
         const n = s.count ?? 8;
         for (let i = 0; i < n; i++) this.pending.push({ t: i * 0.11, kind: 'shot', pos: p.pos, s, fx: '' });
+        return true;
+      }
+      case 'field': {
+        if (s.range > 0 && !target) return false;
+        const at = s.range > 0 && target ? { ...target.pos } : { ...p.pos };
+        this.fields.push({ pos: at, s, t: s.duration ?? 5, next: 0 });
+        this.events.push({ type: 'fx', fx: 'field', pos: at, radius: s.radius ?? 3, color: s.color, skill: s.id, t: s.duration ?? 5, style: s.field?.style });
+        p.swing = 1; p.actionLock = 0.25;
         return true;
       }
       case 'chain': {
@@ -517,7 +603,7 @@ export class Game {
   private rollCrit() { return Math.random() < this.player.crit; }
 
   // 플레이어 → 몬스터 피해. 실제 들어간 피해량을 돌려준다
-  private hitMonster(m: Monster, power: number, forcedCrit?: boolean, s?: Pick<SkillDef, 'slow' | 'dot'>): number {
+  private hitMonster(m: Monster, power: number, forcedCrit?: boolean, s?: Pick<SkillDef, 'slow' | 'dot' | 'execute'>): number {
     const p = this.player;
     if (m.hp <= 0) return 0;
     let crit = forcedCrit ?? this.rollCrit();
@@ -525,6 +611,7 @@ export class Game {
     if (s?.slow) m.slow = Math.max(m.slow, s.slow);
     if (s?.dot) { m.dot = (p.atk * s.dot) / 3; m.dotT = 3; }
     if (p.stealth > 0) { crit = true; mult = 1.5; p.stealth = 0; } // 은신 중 첫 공격: 확정 치명타
+    if (s?.execute && m.hp < m.maxHp * 0.35) mult *= 1 + s.execute;
     let dmg = p.atk * power * rand(0.9, 1.1) * mult;
     if (crit) dmg *= p.critDmg;
     dmg = Math.max(1, Math.round(dmg - m.def * 0.5));
@@ -560,7 +647,7 @@ export class Game {
   revive() {
     const p = this.player;
     p.dead = false; p.pos = { ...(mapOf(p.pos).town.spawn ?? SPAWN_POINT) }; p.whirl = null; p.barrier = 0; p.rage = 0; p.vel = { x: 0, z: 0 };
-    this.pending = [];
+    this.pending = []; this.fields = [];
     this.monsters = this.monsters.filter((m) => m.boss);
     this.campLive.clear();
     this.monsters.forEach((m) => { m.pos = { ...m.home! }; m.hp = m.maxHp; });
@@ -593,6 +680,7 @@ export class Game {
       p.skillPoints++;
       this.recalc(true);
       this.events.push({ type: 'levelup', level: p.level });
+      if (p.level === ADV_LEVEL && !p.branch) this.events.push({ type: 'toast', text: '전직할 수 있습니다! 스킬 창(K)에서 갈래를 고르세요' });
       this.learnUpTo();
     }
   }

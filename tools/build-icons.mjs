@@ -31,6 +31,32 @@ const SKILLS = {
   m3: ['lightning-branches', '#a8e0ff', '#102a5a'], m4: ['vampire-dracula', '#b06aff', '#2a0c4a'], m5: ['ice-spell-cast', '#a8f0ff', '#0c2e48'],
   m6: ['magic-shield', '#7ab8ff', '#0c2050'], m7: ['burning-meteor', '#ff6a1a', '#4a1004'],
   mp1: ['heart-bottle', '#6aa8ff', '#0c1e4a', 1], mp2: ['triorb', '#ffb0ff', '#3a0c3a', 1], mp3: ['meditation', '#8ad8ff', '#0c2a40', 1], mp4: ['spiked-halo', '#ffe680', '#3a3008', 1],
+
+  // 전직 스킬
+  wg1: ['winged-sword', '#ffe08a', '#4a3a10'], wg2: ['shouting', '#ffc860', '#4a2a08'], wg3: ['holy-symbol', '#fff0a0', '#4a4010'], wg4: ['sunbeams', '#fff0a0', '#5a4a10'],
+  wgp1: ['shield-reflect', '#ffe08a', '#3a3008', 1], wgp2: ['holy-grail', '#fff0b0', '#3a3010', 1],
+  wb1: ['decapitation', '#ff5a3a', '#4a0a06'], wb2: ['axe-swing', '#ff7a4a', '#4a1408'], wb3: ['enrage', '#ff3a2a', '#4a0404'], wb4: ['mighty-force', '#ff6a2a', '#4a1206'],
+  wbp1: ['bleeding-heart', '#ff3a3a', '#4a0606', 1], wbp2: ['barbarian', '#ff7a5a', '#4a1a10', 1],
+  wm1: ['sword-slice', '#bfe8ff', '#102a48'], wm2: ['energy-sword', '#9fd8ff', '#0e2848'], wm3: ['sword-array', '#d8f0ff', '#18304a'], wm4: ['spinning-blades', '#8fd0ff', '#0c2444'],
+  wmp1: ['crossed-swords', '#bfe8ff', '#102a40', 1], wmp2: ['run', '#a8ffe0', '#0c3a2a', 1],
+  ra1: ['stiletto', '#e0a0ff', '#2e0e4a'], ra2: ['cloak-dagger', '#a060ff', '#22104a'], ra3: ['spiky-explosion', '#a050ff', '#1e0840'], ra4: ['dagger-rose', '#d070ff', '#3a0e3a'],
+  rap1: ['deadly-strike', '#ff80c0', '#3a0e2a', 1], rap2: ['assassin-pocket', '#c080ff', '#2a0e40', 1],
+  rs1: ['shadow-follower', '#8a7aff', '#1a1448'], rs2: ['sword-spin', '#b0a0ff', '#22184a'], rs3: ['shuriken', '#9a8aff', '#1c1648'], rs4: ['body-swapping', '#7a6aff', '#14104a'],
+  rsp1: ['ghost', '#b0a8ff', '#1e1a40', 1], rsp2: ['run', '#b0a0ff', '#1a1440', 1],
+  rv1: ['snake-bite', '#8aff5a', '#143a0a'], rv2: ['dripping-goo', '#7aff4a', '#123a08'], rv3: ['vomiting', '#9aff6a', '#1a3a0e'], rv4: ['poison-cloud', '#6aff3a', '#103a06'],
+  rvp1: ['poison-bottle', '#8aff6a', '#143a0e', 1], rvp2: ['drop', '#9affb0', '#0e3a1e', 1],
+  am1: ['arrow-scope', '#fff0a0', '#3a3008'], am2: ['supersonic-arrow', '#ffe070', '#3a2a06'], am3: ['archery-target', '#ffd040', '#3a2406'], am4: ['arrow-cluster', '#fff0a0', '#3a3010'],
+  amp1: ['crosshair-arrow', '#ff7060', '#3a1008', 1], amp2: ['eagle-emblem', '#ffe08a', '#3a2a08', 1],
+  ah1: ['wolf-trap', '#d8b070', '#3a2a10'], ah2: ['unlit-bomb', '#ff8a30', '#4a1a06'], ah3: ['chemical-arrow', '#9ae36b', '#1c3410'], ah4: ['hunting-horn', '#d0e080', '#2a3a10'],
+  ahp1: ['wolf-head', '#c8a060', '#3a2a10', 1], ahp2: ['fangs', '#e0d0a0', '#3a2a10', 1],
+  ae1: ['charged-arrow', '#a8e8ff', '#0e2a4a'], ae2: ['flaming-arrow', '#ff7a30', '#4a1606'], ae3: ['frozen-orb', '#9fe8ff', '#0c2a40'], ae4: ['pentarrows-tornado', '#c8f0ff', '#102a48'],
+  aep1: ['gem-pendant', '#8ad8ff', '#0c2840', 1], aep2: ['energy-arrow', '#c0e8ff', '#1a2a48', 1],
+  me1: ['ice-spear', '#9fe8ff', '#0c2a40'], me2: ['flame-tunnel', '#ff6a1a', '#4a1004'], me3: ['lightning-storm', '#a8e0ff', '#102a5a'], me4: ['meteor-impact', '#ff5a1a', '#4a0c04'],
+  mep1: ['crystal-wand', '#ffb0ff', '#3a0c3a', 1], mep2: ['portal', '#8ad8ff', '#0c2a40', 1],
+  mh1: ['sun-radiations', '#ffe890', '#4a3a0a'], mh2: ['angel-wings', '#fff0b0', '#3a3418'], mh3: ['holy-water', '#fff0a0', '#3a3410'], mh4: ['sunbeams', '#fff6c0', '#4a4418'],
+  mhp1: ['heart-wings', '#ffe0a0', '#3a2a10', 1], mhp2: ['church', '#fff0c0', '#3a3418', 1],
+  mw1: ['bone-knife', '#e8e0d0', '#2a2428'], mw2: ['swamp', '#9a4aff', '#1e0c3a'], mw3: ['spectre', '#b06aff', '#2a0c4a'], mw4: ['death-zone', '#8a3aff', '#1a0840'],
+  mwp1: ['sacrificial-dagger', '#c040ff', '#2a0c3a', 1], mwp2: ['cursed-star', '#9a5aff', '#1e0c3a', 1],
 };
 // 아이템: [아이콘, 칸 크기 w, h, 회전(도), 색1, 색2]
 const ITEMS = {

@@ -247,3 +247,18 @@ body:not(.ready) .card{opacity:.55;pointer-events:none}
 .qitem .btns{grid-row:1/4;grid-column:2}.qitem .btns button{padding:7px 12px;border-radius:9px;background:#2d2418;border:1px solid #c8862a88;color:#ffd88a;font-weight:700;min-height:36px}
 .qitem ol{margin:4px 0 0;padding-left:18px;color:#c9bfae;font-size:13px}.qitem ol li.cur{color:#ffe8b0;font-weight:700}.qitem ol li.ok{text-decoration:line-through;opacity:.6}
 @media(max-width:600px){.qtrack{top:auto;bottom:calc(var(--safe-b,0px) + 250px);right:8px;width:min(200px,48vw)}.qt{font-size:11.5px;padding:5px 7px}.qbanner b{font-size:17px}}
+
+/* 전직 */
+.tabs button.glow{box-shadow:0 0 0 2px #ffcf5a,0 0 18px #ffb43a88;color:#ffe9a8}
+.adv-note{margin:2px 2px 10px;color:#c9bfae;font-size:14px}.adv-note.on{color:#ffd86a;font-weight:700}
+.adv-msg{margin:-4px 2px 10px;color:#9fe08a;font-size:13px}
+.adv-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px}
+.adv-card{display:flex;flex-direction:column;gap:6px;padding:12px;border-radius:14px;background:linear-gradient(180deg,color-mix(in srgb,var(--bc) 16%,#15121a),#0f0d12);border:1px solid color-mix(in srgb,var(--bc) 45%,transparent)}
+.adv-card.mine{box-shadow:0 0 0 2px var(--bc),0 0 22px color-mix(in srgb,var(--bc) 40%,transparent)}
+.adv-card h3{margin:0;font-size:19px;color:var(--bc);display:flex;align-items:baseline;gap:8px}.adv-card h3 small{font-size:12px;color:#c9bfae;font-weight:500}
+.adv-card p{margin:0;font-size:13px;color:#d8cdb8}.adv-card p.perk{color:#ffd88a;font-size:12.5px}
+.adv-sk{display:grid;grid-template-columns:1fr 1fr;gap:5px;margin:4px 0}
+.adv-sk div{display:flex;gap:6px;align-items:center;font-size:12px;color:#e8dcc4}.adv-sk img{width:34px;height:34px;border-radius:7px}
+.adv-sk small{display:block;color:#9a907e;font-size:11px}
+.adv-card button{margin-top:auto}.adv-cur{margin-top:auto;text-align:center;color:var(--bc);font-weight:800;padding:8px}
+.sk-sep{margin:10px 2px 2px;padding:6px 10px;border-left:3px solid var(--bc);color:var(--bc);font-weight:800;font-size:14px;background:linear-gradient(90deg,color-mix(in srgb,var(--bc) 18%,transparent),transparent)}
