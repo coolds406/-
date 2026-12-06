@@ -149,7 +149,11 @@ export interface Monster extends Unit {
   dot: number;           // 남은 지속 피해 (초당)
   dotT: number;
   bossId?: string;       // 고유 보스 (world.ts BOSSES)
-  home?: Vec;            // 보스가 지키는 자리
+  home?: Vec;            // 보스·무리가 지키는 자리
+  camp?: number;         // 태어난 캠프 (world.ts spawnCamps)
+  aggro?: boolean;       // 플레이어를 쫓는 중
+  wander?: Vec | null;   // 쉬는 동안 어슬렁거릴 곳
+  wanderT?: number;
 }
 
 export interface Projectile {

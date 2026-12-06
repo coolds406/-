@@ -106,10 +106,10 @@ export function levelAt(p: Vec) {
 // 근처에 가면 깨어나고, 쓰러뜨리면 respawn 초 뒤에 다시 나타난다
 export interface BossDef { id: string; kind: MonsterKind; home: Vec; lv: number; wake: number; leash: number; respawn: number; toast: string; unless?: string; label: string }
 export const BOSSES: BossDef[] = [
-  { id: 'alpha', kind: 'alphaWolf', home: { x: -58, z: -14 }, lv: 5, wake: 20, leash: 18, respawn: 120, toast: '늑대 우두머리 「잿송곳니」가 울부짖습니다!', label: '늑대 굴' },
-  { id: 'chief', kind: 'banditChief', home: { x: 50, z: 6 }, lv: 6, wake: 18, leash: 16, respawn: 180, toast: '도적 두목 「붉은 손」 바르칸이 나타났습니다!', unless: 'banditsGone', label: '도적 두목' },
-  { id: 'warden', kind: 'warden', home: { x: 0, z: -84 }, lv: 12, wake: 30, leash: 24, respawn: 150, toast: '무덤 수호자가 깨어났습니다!', label: '수호자의 무덤' },
-  { id: 'frostLord', kind: 'frostLord', home: { x: FX, z: -84 }, lv: 20, wake: 30, leash: 24, respawn: 200, toast: '서리 군주가 얼음 왕좌에서 일어섭니다!', label: '얼음 왕좌' },
+  { id: 'alpha', kind: 'alphaWolf', home: { x: -58, z: -14 }, lv: 5, wake: 20, leash: 18, respawn: 240, toast: '늑대 우두머리 「잿송곳니」가 울부짖습니다!', label: '늑대 굴' },
+  { id: 'chief', kind: 'banditChief', home: { x: 50, z: 6 }, lv: 6, wake: 18, leash: 16, respawn: 300, toast: '도적 두목 「붉은 손」 바르칸이 나타났습니다!', unless: 'banditsGone', label: '도적 두목' },
+  { id: 'warden', kind: 'warden', home: { x: 0, z: -84 }, lv: 12, wake: 30, leash: 24, respawn: 300, toast: '무덤 수호자가 깨어났습니다!', label: '수호자의 무덤' },
+  { id: 'frostLord', kind: 'frostLord', home: { x: FX, z: -84 }, lv: 20, wake: 30, leash: 24, respawn: 420, toast: '서리 군주가 얼음 왕좌에서 일어섭니다!', label: '얼음 왕좌' },
 ];
 
 // ───────── 고갯길 (두 지도를 잇는 길) ─────────
@@ -436,3 +436,72 @@ export function makeDecor(seed = 21) {
   }
   return list;
 }
+
+// ───────── 몬스터 서식지 ─────────
+// 몬스터는 플레이어 주변에 마구 생기지 않고, 지도 곳곳의 정해진 무리 자리(캠프)에 산다.
+// 서식지마다 사는 몬스터가 다르다 (서쪽 숲은 늑대, 동쪽 숲은 도적 …).
+// 무리를 모두 쓰러뜨리면 respawn 초 뒤, 플레이어가 멀리 있을 때 다시 채워진다.
+export type PackSlot = [MonsterKind, number, number]; // [종류, 최소, 최대]
+export interface Territory {
+  id: string; name: string; map: MapId; rect: Rect; spacing: number; fill: number;
+  packs: PackSlot[][];             // 무리 구성 후보 (하나를 고른다)
+  unless?: string; alt?: PackSlot[][]; // 이 플래그가 켜지면 alt 무리로 바뀐다 (없으면 비어 버림)
+  respawn: number;
+}
+const V = { minX: -68, maxX: 68 }, Fx = { minX: FX - 68, maxX: FX + 68 };
+export const TERRITORIES: Territory[] = [
+  // 잿불 골짜기 · 속삭이는 숲
+  { id: 'meadow', name: '마을 밖 들판', map: 'vale', rect: { minX: V.minX, maxX: V.maxX, minZ: 20, maxZ: 31 }, spacing: 18, fill: 0.5,
+    packs: [[['wolf', 1, 2]]], respawn: 70 },
+  { id: 'wolfDen', name: '늑대 굴 숲', map: 'vale', rect: { minX: V.minX, maxX: -14, minZ: -22, maxZ: 20 }, spacing: 13, fill: 0.85,
+    packs: [[['wolf', 2, 3]], [['wolf', 3, 4]]], respawn: 90 },
+  { id: 'banditWoods', name: '도적의 숲길', map: 'vale', rect: { minX: 14, maxX: V.maxX, minZ: -22, maxZ: 20 }, spacing: 13, fill: 0.85,
+    packs: [[['bandit', 1, 2], ['banditArcher', 1, 1]], [['bandit', 2, 2]], [['banditArcher', 1, 2]]],
+    unless: 'banditsGone', alt: [[['wolf', 1, 2]]], respawn: 100 },
+  { id: 'roadForest', name: '숲길', map: 'vale', rect: { minX: -14, maxX: 14, minZ: -22, maxZ: 20 }, spacing: 18, fill: 0.5,
+    packs: [[['wolf', 1, 2]]], respawn: 90 },
+  // 잿빛 묘지
+  { id: 'graveWest', name: '무너진 묘역', map: 'vale', rect: { minX: V.minX, maxX: -12, minZ: -72, maxZ: -22 }, spacing: 14, fill: 0.85,
+    packs: [[['minion', 2, 3]], [['minion', 2, 2], ['caster', 1, 1]]], respawn: 100 },
+  { id: 'graveEast', name: '추적자의 골짜기', map: 'vale', rect: { minX: 12, maxX: V.maxX, minZ: -72, maxZ: -22 }, spacing: 14, fill: 0.85,
+    packs: [[['stalker', 2, 3]], [['stalker', 1, 2], ['minion', 1, 1]]], respawn: 100 },
+  { id: 'graveRoad', name: '주술사의 길', map: 'vale', rect: { minX: -12, maxX: 12, minZ: -72, maxZ: -22 }, spacing: 18, fill: 0.7,
+    packs: [[['caster', 1, 2], ['minion', 1, 1]]], respawn: 100 },
+  { id: 'crypt', name: '무덤 앞뜰', map: 'vale', rect: { minX: V.minX, maxX: V.maxX, minZ: -96, maxZ: -72 }, spacing: 17, fill: 0.8,
+    packs: [[['minion', 2, 2], ['stalker', 1, 1], ['caster', 1, 1]], [['stalker', 2, 3]]], respawn: 110 },
+  // 서리송곳 고원
+  { id: 'passWolves', name: '고갯마루', map: 'frost', rect: { minX: Fx.minX, maxX: Fx.maxX, minZ: 50, maxZ: 90 }, spacing: 18, fill: 0.7,
+    packs: [[['frostWolf', 2, 3]]], respawn: 100 },
+  { id: 'raiderCamp', name: '약탈자 숙영지', map: 'frost', rect: { minX: Fx.minX, maxX: FX - 4, minZ: -30, maxZ: 50 }, spacing: 17, fill: 0.85,
+    packs: [[['raider', 1, 2], ['raiderArcher', 1, 1]], [['raider', 2, 3]], [['raiderArcher', 2, 2]]], respawn: 110 },
+  { id: 'frostwoodEast', name: '서리늑대 사냥터', map: 'frost', rect: { minX: FX + 4, maxX: Fx.maxX, minZ: -30, maxZ: 50 }, spacing: 17, fill: 0.85,
+    packs: [[['frostWolf', 2, 4]], [['frostWolf', 2, 2], ['wraith', 1, 1]]], respawn: 100 },
+  { id: 'lake', name: '얼어붙은 호수', map: 'frost', rect: LAKE, spacing: 12, fill: 0.9,
+    packs: [[['wraith', 1, 3]]], respawn: 120 },
+  { id: 'ruins', name: '서리 폐허', map: 'frost', rect: { minX: Fx.minX, maxX: Fx.maxX, minZ: -96, maxZ: -30 }, spacing: 16, fill: 0.85,
+    packs: [[['frostKnight', 1, 2], ['wraith', 1, 1]], [['frostKnight', 2, 2]], [['wraith', 2, 3]]], respawn: 120 },
+];
+
+export interface SpawnCamp { id: number; pos: Vec; terr: Territory; pack: PackSlot[]; alt?: PackSlot[] }
+let campCache: SpawnCamp[] | null = null;
+// 캠프 자리는 항상 같다 (시드 난수). 서식지마다 격자를 깔고 칸마다 한 자리를 흔들어 고른다.
+export function spawnCamps(): SpawnCamp[] {
+  if (campCache) return campCache;
+  const rnd = seeded(99), out: SpawnCamp[] = [];
+  const blocked = (p: Vec) => inSafe(p, 8) || onPath(p, 4) || nearWaypoint(p, 8) || BOSSES.some((b) => Math.hypot(b.home.x - p.x, b.home.z - p.z) < 11)
+    || PASSES.some((s) => Math.hypot(s.sign.x - p.x, s.sign.z - p.z) < 8) || Object.values(SPOTS).some((s) => Math.hypot(s.x - p.x, s.z - p.z) < 6)
+    || NPCS.some((n) => Math.hypot(n.pos.x - p.x, n.pos.z - p.z) < 10);
+  for (const t of TERRITORIES) {
+    const r = t.rect, s = t.spacing;
+    for (let x = r.minX + s / 2; x < r.maxX; x += s) for (let z = r.minZ + s / 2; z < r.maxZ; z += s) {
+      if (rnd() > t.fill) continue;
+      const pos = { x: x + (rnd() - 0.5) * s * 0.6, z: z + (rnd() - 0.5) * s * 0.6 };
+      if (!inRect(pos, r) || blocked(pos)) continue;
+      if (t.id !== 'lake' && inRect(pos, LAKE, 2)) continue;
+      const pick = <T,>(a: T[]) => a[Math.floor(rnd() * a.length)];
+      out.push({ id: out.length, pos, terr: t, pack: pick(t.packs), alt: t.alt ? pick(t.alt) : undefined });
+    }
+  }
+  return (campCache = out);
+}
+export const territoryAt = (p: Vec) => TERRITORIES.find((t) => t.map === mapOf(p).id && inRect(p, t.rect)) ?? null;

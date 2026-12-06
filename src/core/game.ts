@@ -2,7 +2,7 @@ import type { ClassDef, Drop, GameEvent, Input, Item, Listing, Monster, MonsterK
 import { MONSTERS } from '../data/monsters';
 import { angleDiff, angleOf, dist, fromAngle, norm, sub } from './vec';
 import { rand } from './rng';
-import { BOSSES, inRect, inSafe, inTown, levelAt, makeProps, mapOf, npcVisible, NPCS, PASSES, resolve, SPAWN_POINT, WAYPOINTS, zoneAt, type BossDef, type NpcDef, type Prop, type Waypoint } from './world';
+import { BOSSES, inRect, inSafe, inTown, levelAt, makeProps, mapOf, npcVisible, NPCS, PASSES, resolve, SPAWN_POINT, spawnCamps, WAYPOINTS, zoneAt, type BossDef, type NpcDef, type Prop, type Waypoint } from './world';
 import { QUESTS, questById, type ChoiceOpt, type QuestDef } from './quests';
 import { MAX_RANK, rankMult } from '../data/classes';
 import { buyPrice, enhanceCost, ENH_RATE, itemName, itemScore, itemSize, makeItem, MAX_PLUS, rollRarity, RARITY_NAME, sellPrice, eff } from './loot';
@@ -148,7 +148,7 @@ export class Game {
   teleport(to: Vec) {
     const p = this.player;
     p.pos = { ...to }; p.dash = null; p.whirl = null; p.vel = { x: 0, z: 0 };
-    this.monsters = this.monsters.filter((m) => m.boss);
+    this.monsters = this.monsters.filter((m) => m.boss); this.campLive.clear();
     this.projectiles = []; this.pending = [];
     this.events.push({ type: 'teleport' }, { type: 'fx', fx: 'teleport', pos: { ...to }, radius: 2, color: 0x7ab8ff });
   }
@@ -529,6 +529,7 @@ export class Game {
     if (crit) dmg *= p.critDmg;
     dmg = Math.max(1, Math.round(dmg - m.def * 0.5));
     m.hp -= dmg; m.hitFlash = 1;
+    this.alert(m);
     this.events.push({ type: 'damage', pos: { ...m.pos }, amount: dmg, crit, toPlayer: false });
     if (p.bonus.leech) p.hp = Math.min(p.maxHp, p.hp + dmg * p.bonus.leech);
     if (m.hp <= 0) this.kill(m);
@@ -561,6 +562,7 @@ export class Game {
     p.dead = false; p.pos = { ...(mapOf(p.pos).town.spawn ?? SPAWN_POINT) }; p.whirl = null; p.barrier = 0; p.rage = 0; p.vel = { x: 0, z: 0 };
     this.pending = [];
     this.monsters = this.monsters.filter((m) => m.boss);
+    this.campLive.clear();
     this.monsters.forEach((m) => { m.pos = { ...m.home! }; m.hp = m.maxHp; });
     this.projectiles = [];
     this.recalc(true);
@@ -570,6 +572,7 @@ export class Game {
     const p = this.player;
     this.monsters = this.monsters.filter((x) => x !== m);
     this.events.push({ type: 'death', id: m.id, pos: { ...m.pos }, boss: m.boss });
+    if (m.camp !== undefined) this.campDied(m.camp);
     p.kills++;
     if (m.boss && m.bossId) {
       this.bossCd[m.bossId] = BOSSES.find((b) => b.id === m.bossId)?.respawn ?? 150;
@@ -962,11 +965,14 @@ export class Game {
   }
 
   // ───────── 몬스터 ─────────
+  // 캠프 상태: 다시 채워지기까지 남은 시간 / 지금 나와 있는지
+  campT: Record<number, number> = {};
+  private campLive = new Set<number>();
   private spawn(dt: number) {
     const p = this.player;
     for (const k in this.bossCd) this.bossCd[k] = Math.max(0, this.bossCd[k] - dt);
+    for (const k in this.campT) { this.campT[k] -= dt; if (this.campT[k] <= 0) delete this.campT[k]; }
     if (p.dead) return;
-    this.monsters = this.monsters.filter((m) => m.boss || dist(m.pos, p.pos) < 42);
     // 보스: 자기 자리 근처에 오면 깨어난다
     for (const b of BOSSES) {
       if ((this.bossCd[b.id] ?? 0) > 0 || (b.unless && this.flags.has(b.unless))) continue;
@@ -974,29 +980,52 @@ export class Game {
     }
     // 다른 지방으로 넘어가면 보스도 잠든다
     this.monsters = this.monsters.filter((m) => !m.boss || mapOf(m.pos) === mapOf(p.pos));
-    // 마을 깊숙이 있을 때는 바깥 몬스터를 만들지 않는다
-    const town = mapOf(p.pos).town;
-    if (inRect(p.pos, town.rect, -10)) return;
-    const want = 10 + Math.min(6, Math.floor(p.level / 2));
-    const b = mapOf(p.pos).bounds;
-    let tries = 0;
-    while (this.monsters.filter((m) => !m.boss && dist(m.pos, p.pos) < 32).length < want && tries++ < 12) {
-      const a = Math.random() * Math.PI * 2, r = rand(15, 25);
-      const pos = { x: p.pos.x + Math.sin(a) * r, z: p.pos.z + Math.cos(a) * r };
-      if (inSafe(pos, 6) || pos.x < b.minX + 2 || pos.x > b.maxX - 2 || pos.z < b.minZ + 2 || pos.z > b.maxZ - 2) continue;
-      if (BOSSES.some((bb) => dist(pos, bb.home) < 12)) continue;
-      const zone = zoneAt(pos);
-      const mobs = zone.mobs.filter(([, , unless]) => !unless || !this.flags.has(unless));
-      if (!mobs.length) continue;
-      const lvl = levelAt(pos) + (Math.random() < 0.25 ? 1 : 0);
-      const total = mobs.reduce((s, m) => s + m[1], 0);
-      let w = Math.random() * total, kind: MonsterKind = mobs[0][0];
-      for (const [k, wt] of mobs) { w -= wt; if (w <= 0) { kind = k; break; } }
-      if (kind === 'caster' && lvl < 2) kind = 'minion';
-      // 늑대는 무리 지어 다닌다
-      const pack = MONSTERS[kind].family === 'beast' && Math.random() < 0.5 ? 2 : 1;
-      for (let i = 0; i < pack; i++) this.makeMonster(kind, { x: pos.x + i * 1.4, z: pos.z + i * 0.8 }, lvl, Math.random() < 0.08);
+    // 멀어진 무리는 잠시 사라진다 (다시 가까이 오면 그대로 다시 나타난다)
+    for (const c of spawnCamps()) {
+      if (!this.campLive.has(c.id)) continue;
+      if (dist(c.pos, p.pos) > 62) {
+        this.monsters = this.monsters.filter((m) => m.camp !== c.id);
+        this.campLive.delete(c.id);
+      }
     }
+    // 가까운 캠프에 무리를 세운다. 쓰러뜨린 무리는 respawn 시간이 지나고 플레이어가 보지 않을 때 다시 채워진다
+    this.spawnT -= dt;
+    if (this.spawnT > 0) return;
+    this.spawnT = 0.5;
+    for (const c of spawnCamps()) {
+      if (this.campLive.has(c.id) || this.campT[c.id] || mapOf(c.pos) !== mapOf(p.pos)) continue;
+      const d = dist(c.pos, p.pos);
+      if (d > 46) continue;
+      const flagged = c.terr.unless && this.flags.has(c.terr.unless);
+      const pack = flagged ? c.alt : c.pack;
+      if (!pack) continue;
+      // 막 다시 채워지는 무리가 눈앞에서 솟아나지 않게: 한 번 쓰러뜨린 캠프는 멀리 있을 때만 채운다
+      if (this.campCleared.has(c.id) && d < 30) continue;
+      this.campCleared.delete(c.id);
+      this.campLive.add(c.id);
+      const lvl = levelAt(c.pos);
+      const eliteLeader = Math.random() < 0.1;
+      let i = 0;
+      for (const [kind, lo, hi] of pack) {
+        const n = lo + Math.floor(Math.random() * (hi - lo + 1));
+        for (let k = 0; k < n; k++, i++) {
+          const a = i * 2.4 + Math.random(), r = i === 0 ? 0 : 1.6 + Math.random() * 1.4;
+          const m = this.makeMonster(kind, { x: c.pos.x + Math.sin(a) * r, z: c.pos.z + Math.cos(a) * r }, lvl + (Math.random() < 0.25 ? 1 : 0), eliteLeader && i === 0);
+          m.camp = c.id; m.home = { ...c.pos }; m.facing = Math.random() * Math.PI * 2;
+        }
+      }
+    }
+  }
+  private spawnT = 0;
+  private campCleared = new Set<number>();
+
+  // 무리를 다 쓰러뜨리면 다시 채워질 때까지 기다린다
+  private campDied(id: number) {
+    if (this.monsters.some((m) => m.camp === id)) return;
+    const c = spawnCamps()[id];
+    this.campLive.delete(id);
+    this.campCleared.add(id);
+    this.campT[id] = c.terr.respawn * rand(0.85, 1.2);
   }
 
   private spawnBoss(b: BossDef) {
@@ -1050,6 +1079,28 @@ export class Game {
         m.hp = Math.min(m.maxHp, m.hp + m.maxHp * 0.1 * dt);
         continue;
       }
+      if (!m.boss && m.home) {
+        // 무리 몬스터: 가까이 오면 무리 전체가 덤비고, 자리에서 너무 멀어지면 돌아가 체력을 채운다
+        if (!m.aggro && !hidden && dd < (d.ranged ? 12 : d.family === 'beast' ? 11 : 9.5) + (m.elite ? 2 : 0)) this.alert(m);
+        const away = dist(m.pos, m.home);
+        if (m.aggro && (hidden || away > 28 || dd > 30)) { m.aggro = false; m.wander = { ...m.home }; }
+        if (!m.aggro) {
+          if (away > 1.5 && !m.wander) m.wander = { ...m.home };
+          m.wanderT = (m.wanderT ?? rand(2, 6)) - dt;
+          if (m.wanderT <= 0) { m.wanderT = rand(4, 9); const a = Math.random() * Math.PI * 2, r = rand(0.5, 4); m.wander = { x: m.home.x + Math.sin(a) * r, z: m.home.z + Math.cos(a) * r }; }
+          if (m.wander) {
+            const w = sub(m.wander, m.pos), wd = Math.hypot(w.x, w.z);
+            if (wd < 0.3) m.wander = null;
+            else {
+              const back = away > 6; // 끌려갔다 돌아가는 중이면 빨리 걷고 체력을 채운다
+              const sp = m.speed * (back ? 1.3 : 0.35) * dt;
+              m.pos.x += (w.x / wd) * Math.min(sp, wd); m.pos.z += (w.z / wd) * Math.min(sp, wd); m.facing = angleOf(w);
+              if (back) m.hp = Math.min(m.maxHp, m.hp + m.maxHp * 0.25 * dt);
+            }
+          }
+          continue;
+        }
+      }
       if (hidden || dd > 26) continue;
       m.facing = angleOf(to);
       const reach = d.range + p.radius + (m.boss ? 0 : m.radius * 0.3);
@@ -1078,6 +1129,13 @@ export class Game {
       }
       resolve(a.pos, a.radius, this.props, true);
     }
+  }
+
+  // 맞거나 들키면 같은 무리가 함께 덤빈다
+  private alert(m: Monster) {
+    if (m.aggro || m.boss) return;
+    m.aggro = true; m.wander = null;
+    if (m.camp !== undefined) for (const o of this.monsters) if (o.camp === m.camp && !o.aggro && dist(o.pos, m.pos) < 14) { o.aggro = true; o.wander = null; }
   }
 
   private monsterStrike(m: Monster) {
