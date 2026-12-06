@@ -1,7 +1,8 @@
 import type { Game } from '../core/game';
 import { BAG_H, BAG_W, SLOT_COUNT } from '../core/game';
 import { iconUrl, MAX_RANK } from '../data/classes';
-import { itemIcon, itemMods, itemName, itemSize, itemStats, RARITY_COLOR, RARITY_NAME, sellPrice, setById, setCounts, SLOT_NAME } from '../core/loot';
+import { itemIcon, itemMods, itemName, itemSize, itemStats, RARITY_COLOR, RARITY_NAME, sellPrice, setById, setCounts, SLOT_NAME, socketLine, modText } from '../core/loot';
+import { runeById, runeWordOf, RUNEWORDS } from '../core/runes';
 import type { Item, SkillDef, Slot } from '../core/types';
 import { mapOf, MAPS, npcLines, NPCS, WAYPOINTS, type NpcDef } from '../core/world';
 import { KIND_NAME, QUESTS, type QuestDef, type QuestKind } from '../core/quests';
@@ -18,7 +19,12 @@ const KIND: Record<string, string> = {
 const STAT: Record<string, [string, number, string]> = {
   hpPct: ['최대 체력', 100, '%'], mpPct: ['최대 마나', 100, '%'], atkPct: ['공격력', 100, '%'], defPct: ['방어력', 100, '%'], crit: ['치명타 확률', 100, '%p'],
   critDmg: ['치명타 피해', 100, '%p'], speedPct: ['이동 속도', 100, '%'], leech: ['생명력 흡수', 100, '%'], dodge: ['회피', 100, '%'], mpRegenPct: ['마나 회복', 100, '%'],
+  mf: ['마법 아이템 발견', 100, '%'], gf: ['골드 획득', 100, '%'], hpRegen: ['초당 체력 회복', 100, '%'], cdr: ['재사용 대기시간 감소', 100, '%'],
 };
+// 아이템 그림: 룬은 글자를 새긴 돌, 장비는 아이콘
+export const itemImg = (it: Item) => it.rune ? `<span class="rune-ic" style="--rc:${runeById(it.rune)?.color}">${runeById(it.rune)?.glyph}</span>${(it.qty ?? 1) > 1 ? `<span class="qty">${it.qty}</span>` : ''}`
+  : `<img src="${iconUrl(itemIcon(it))}" alt="${esc(itemName(it))}">`;
+const sockDots = (it: Item) => it.sockets ? `<span class="sk">${Array.from({ length: it.sockets }, (_, k) => `<i class="${it.runes?.[k] ? 'on' : ''}" style="${it.runes?.[k] ? `--rc:${runeById(it.runes[k])?.color}` : ''}"></i>`).join('')}</span>` : '';
 
 // ───────── 스킬 창 ─────────
 export class SkillWindow {
@@ -142,6 +148,7 @@ export class Inventory {
       if (b.dataset.act === 'equip' && this.sel.bag !== undefined) { if (!g.equipFromBag(this.sel.bag)) this.say('가방에 자리가 없습니다.'); else this.sel = {}; }
       if (b.dataset.act === 'unequip' && this.sel.slot) { if (!g.unequip(this.sel.slot)) this.say('가방에 자리가 없습니다.'); else this.sel = {}; }
       if (b.dataset.act === 'drop' && this.sel.bag !== undefined) { g.sell(this.sel.bag); this.sel = {}; }
+      if (b.dataset.sock && this.sel.bag !== undefined) { const r = g.socketRune(this.sel.bag, b.dataset.sock as Slot); this.msg = r.msg; if (r.ok && !g.player.bag[this.sel.bag]?.rune) this.sel = {}; }
       this.render();
     });
     for (const el of [$('bagGrid'), $('doll')]) el.addEventListener('pointerdown', (e) => this.down(e));
@@ -162,7 +169,7 @@ export class Inventory {
     if (!g) return;
     const p = g.player;
     $('invGold').textContent = p.gold.toLocaleString('ko-KR');
-    const img = (it: Item) => `<img src="${iconUrl(itemIcon(it))}" alt="${esc(itemName(it))}">`;
+    const img = (it: Item) => itemImg(it) + sockDots(it);
     $('doll').innerHTML = DOLL.map(([s, w, h]) => {
       const it = p.equip[s];
       return `<div class="eq ${this.sel.slot === s ? 'sel' : ''} ${it ? `r-${it.rarity}` : ''}" data-slot="${s}" style="grid-area:${s};width:calc(var(--cell)*${w});height:calc(var(--cell)*${h});${it ? `--rb:${RB[it.rarity]};--rc:${RARITY_COLOR[it.rarity]}` : ''}">
@@ -171,11 +178,13 @@ export class Inventory {
     $('bagGrid').innerHTML = p.bag.map((it, i) => {
       const [w, h] = itemSize(it);
       return `<div class="bi r-${it.rarity} ${this.sel.bag === i ? 'sel' : ''}" data-i="${i}" style="--x:${it.gx};--y:${it.gy};--w:${w};--h:${h};--rb:${RB[it.rarity]};--rc:${RARITY_COLOR[it.rarity]}88">
-        ${img(it)}${it.plus ? `<span class="pl">+${it.plus}</span>` : ''}</div>`;
+        ${img(it)}${it.plus ? `<span class="pl">+${it.plus}</span>` : ''}${runeWordOf(it) ? '<span class="rw">룬어</span>' : ''}</div>`;
     }).join('');
     const st: [string, string][] = [['공격력', String(p.atk)], ['방어력', String(p.def)], ['최대 체력', String(p.maxHp)], ['최대 마나', String(p.maxMp)],
       ['치명타 확률', `${(p.crit * 100).toFixed(1)}%`], ['치명타 피해', `${Math.round(p.critDmg * 100)}%`],
-      ['이동 속도', `${Math.round((p.bonus.speedPct ?? 0) * 100)}%`], ['생명력 흡수', `${((p.bonus.leech ?? 0) * 100).toFixed(1)}%`], ['회피', `${((p.bonus.dodge ?? 0) * 100).toFixed(1)}%`]];
+      ['이동 속도', `${Math.round((p.bonus.speedPct ?? 0) * 100)}%`], ['생명력 흡수', `${((p.bonus.leech ?? 0) * 100).toFixed(1)}%`], ['회피', `${((p.bonus.dodge ?? 0) * 100).toFixed(1)}%`],
+      ['재사용 감소', `${Math.round(Math.min(0.4, p.bonus.cdr ?? 0) * 100)}%`], ['마법 아이템 발견', `${Math.round((p.bonus.mf ?? 0) * 100)}%`], ['골드 획득', `${Math.round((p.bonus.gf ?? 0) * 100)}%`],
+      ['초당 체력 회복', `${((p.bonus.hpRegen ?? 0) * 100).toFixed(1)}%`]];
     const sets = Object.entries(setCounts(p.equip)).map(([id, n]) => { const d = setById(id)!; return [`<i style="color:${d.color}">${d.name}</i>`, `${n} / ${d.pieces.length}`] as [string, string]; });
     st.push(...sets);
     $('statList').innerHTML = st.map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join('');
@@ -185,8 +194,9 @@ export class Inventory {
   private info(g: Game) {
     const p = g.player;
     const it = this.sel.bag !== undefined ? p.bag[this.sel.bag] : this.sel.slot ? p.equip[this.sel.slot] : undefined;
-    if (!it) { $('invInfo').innerHTML = '<span class="empty">아이템을 누르면 정보가 보입니다. 끌어서 칸을 옮기거나 장비 칸에 놓아 장착하세요.</span>'; return; }
-    const cur = this.sel.bag !== undefined ? p.equip[it.slot] : undefined;
+    if (!it) { $('invInfo').innerHTML = '<span class="empty">아이템을 누르면 정보가 보입니다. 끌어서 칸을 옮기거나 장비 칸에 놓아 장착하세요. 룬은 소켓이 있는 장비 위에 끌어다 놓으면 끼워집니다.</span>' + this.msgHtml; return; }
+    if (it.rune) { this.runeInfo(g, it); return; }
+    const cur = this.sel.bag !== undefined ? p.equip[it.slot as Slot] : undefined;
     const btns = this.sel.bag !== undefined
       ? `<button data-act="equip">장착</button><button data-act="drop" class="alt">버리기 (+${sellPrice(it)} 골드)</button>`
       : `<button data-act="unequip" class="alt">해제</button>`;
@@ -196,8 +206,24 @@ export class Inventory {
       ${set.bonus.map(([n, , d]) => `<small class="${have >= n ? 'on' : ''}">(${n}) ${esc(d)}</small>`).join('')}</div>` : '';
     $('invInfo').innerHTML = `<b style="color:${RARITY_COLOR[it.rarity]}">${esc(itemName(it))}</b>
       <small>${SLOT_NAME[it.slot]} · ${RARITY_NAME[it.rarity]} · 아이템 레벨 ${it.ilvl}</small><small>${esc(itemStats(it))}</small>
-      ${it.mods ? `<small class="mods">${itemMods(it).map(esc).join('<br>')}</small>` : ''}${setHtml}
-      ${cur ? `<small>지금 장착: ${esc(itemName(cur))} (${esc(itemStats(cur))})</small>` : ''}<div class="row">${btns}</div>`;
+      ${it.mods ? `<small class="mods">${itemMods(it).map(esc).join('<br>')}</small>` : ''}${it.sockets ? `<small class="sock">${esc(socketLine(it))}</small>` : ''}${runeWordOf(it) ? `<small class="mods rw">${Object.entries(runeWordOf(it)!.mods).map(([k, v]) => esc(modText(k, v ?? 0))).join('<br>')}</small>` : ''}${setHtml}
+      ${cur ? `<small>지금 장착: ${esc(itemName(cur))} (${esc(itemStats(cur))})</small>` : ''}<div class="row">${btns}</div>${this.msgHtml}`;
+  }
+
+  private msg = '';
+  private get msgHtml() { const m = this.msg; this.msg = ''; return m ? `<p class="msg">${esc(m)}</p>` : ''; }
+  // 룬: 효과 · 끼울 수 있는 장비 · 이 룬이 들어가는 룬어
+  private runeInfo(g: Game, it: Item) {
+    const d = runeById(it.rune)!, p = g.player;
+    const fx = (m: Record<string, number | undefined>) => Object.entries(m).map(([k, v]) => modText(k, v ?? 0)).join(', ');
+    const targets = (Object.entries(p.equip) as [Slot, Item][]).filter(([, e]) => e.sockets && (e.runes?.length ?? 0) < e.sockets);
+    const words = RUNEWORDS.filter((w) => w.runes.includes(d.id));
+    $('invInfo').innerHTML = `<b style="color:${d.color}">${d.name}${(it.qty ?? 1) > 1 ? ` × ${it.qty}` : ''}</b><small>룬 · 레벨 ${d.lv}부터 나옴</small>
+      <small class="mods">무기에 끼우면: ${esc(fx(d.weapon))}<br>투구·갑옷에 끼우면: ${esc(fx(d.armor))}</small>
+      ${words.length ? `<small class="sock">들어가는 룬어: ${words.map((w) => `${w.name} (${w.runes.map((r) => runeById(r)!.name.replace('의 룬', '')).join('-')})`).join(' · ')}</small>` : ''}
+      <div class="row">${targets.map(([s, e]) => `<button data-sock="${s}">${SLOT_NAME[s]}에 끼우기 (${e.runes?.length ?? 0}/${e.sockets})</button>`).join('')}
+      <button data-act="drop" class="alt">팔기 (+${sellPrice(it)} 골드)</button></div>
+      <small class="empty">가방 속 장비에 끼우려면 룬을 그 장비 위로 끌어다 놓으세요. 같은 룬 3개는 대장장이가 다음 룬으로 합성해 줍니다.</small>${this.msgHtml}`;
   }
 
   // ── 끌어다 놓기 ──
@@ -213,8 +239,8 @@ export class Inventory {
     const [w, h] = itemSize(it), c = this.cell();
     const ghost = document.createElement('div');
     ghost.className = 'ghost';
-    ghost.style.width = `${w * c}px`; ghost.style.height = `${h * c}px`;
-    ghost.innerHTML = `<img src="${iconUrl(itemIcon(it))}" alt="">`;
+    ghost.style.width = `${w * c}px`; ghost.style.height = `${h * c}px`; ghost.style.setProperty('--cell', `${c}px`);
+    ghost.innerHTML = itemImg(it);
     this.drag = { it, from, ghost, el, x0: e.clientX, y0: e.clientY, moved: false };
   }
 
@@ -257,6 +283,17 @@ export class Inventory {
       return;
     }
     const t = this.target(e);
+    // 룬을 장비 위에 놓으면 소켓에 끼운다
+    if (d.it.rune && typeof d.from === 'number') {
+      d.ghost.style.display = 'none';
+      const under = document.elementFromPoint(e.clientX, e.clientY) as HTMLElement | null;
+      const bi = under?.closest<HTMLElement>('.bi'), eq = under?.closest<HTMLElement>('.eq');
+      const dest = bi && Number(bi.dataset.i) !== d.from ? Number(bi.dataset.i) : eq?.dataset.slot as Slot | undefined;
+      if (dest !== undefined && !g.itemAt(dest)?.rune && g.itemAt(dest)) {
+        const r = g.socketRune(d.from, dest); this.msg = r.msg || this.msg;
+        this.sel = {}; this.cancel(); this.render(); return;
+      }
+    }
     if (typeof d.from === 'number') {
       if (t.grid) g.moveInBag(d.from, t.gx, t.gy);
       else if (t.slot === d.it.slot) g.equipFromBag(d.from);

@@ -6,12 +6,14 @@ import { BOSSES, inRect, inSafe, inTown, levelAt, makeProps, mapOf, npcVisible, 
 import { QUESTS, questById, type ChoiceOpt, type QuestDef } from './quests';
 import { MAX_RANK, rankMult } from '../data/classes';
 import { ADV_LEVEL, branchOf, respecCost } from '../data/branches';
-import { buyPrice, enhanceCost, ENH_RATE, itemName, itemScore, itemSize, makeItem, makeSetItem, MAX_PLUS, rollRarity, RARITY_NAME, sellPrice, eff, setById, setCounts } from './loot';
+import { buyPrice, enhanceCost, ENH_RATE, itemName, itemScore, itemSize, makeItem, makeSetItem, MAX_PLUS, rollRarity, RARITY_NAME, sellPrice, eff, setById, setCounts, makeRune, maxSockets } from './loot';
+import { allMods, nextRune, rollRune, runeById, runeWordOf } from './runes';
 import type { SaveData } from './save';
 
 export const xpToNext = (lvl: number) => Math.round(40 * Math.pow(lvl, 1.6));
-export const BAG_W = 10, BAG_H = 6;
+export const BAG_W = 12, BAG_H = 10;
 export const SLOT_COUNT = 6;
+export const RUNE_STACK = 99;
 export const potionPrice = (lvl: number) => 12 + lvl * 3;
 
 export class Game {
@@ -87,7 +89,7 @@ export class Game {
     }
     for (const [k, v] of Object.entries(this.branchDef()?.bonus ?? {})) b[k] = (b[k] ?? 0) + v;
     // 장비 추가 능력치 + 세트 효과
-    for (const it of eq) for (const [k, v] of Object.entries(it.mods ?? {})) b[k] = (b[k] ?? 0) + (v ?? 0);
+    for (const it of eq) for (const [k, v] of Object.entries(allMods(it))) b[k] = (b[k] ?? 0) + (v ?? 0);
     for (const [id, n] of Object.entries(setCounts(p.equip))) for (const [need, mods] of setById(id)?.bonus ?? []) if (n >= need) for (const [k, v] of Object.entries(mods)) b[k] = (b[k] ?? 0) + (v ?? 0);
     p.bonus = b;
     if (this.flags?.has('shrineBlessing')) { b.hpPct = (b.hpPct ?? 0) + 0.05; b.atkPct = (b.atkPct ?? 0) + 0.05; }
@@ -275,6 +277,7 @@ export class Game {
     p.rage = Math.max(0, p.rage - dt);
     p.haste = Math.max(0, p.haste - dt);
     p.mp = Math.min(p.maxMp, p.mp + (2 + p.maxMp * 0.015) * (1 + (p.bonus.mpRegenPct ?? 0)) * dt);
+    if (p.bonus.hpRegen && !p.dead) p.hp = Math.min(p.maxHp, p.hp + p.maxHp * p.bonus.hpRegen * dt);
     p.hp = Math.min(p.maxHp, p.hp + p.maxHp * 0.004 * dt);
 
     if (p.dash) { this.updateDash(dt); p.vel = p.dash ? { x: p.dash.dir.x * p.dash.speed, z: p.dash.dir.z * p.dash.speed } : { x: 0, z: 0 }; return; }
@@ -312,7 +315,7 @@ export class Game {
       if (!base || !input.skills[i] || p.whirl) continue;
       const s = this.scaled(base);
       if ((p.cds[s.id] ?? 0) <= 0 && p.mp >= s.mp && p.actionLock <= 0.05) {
-        if (this.cast(s)) { p.cds[s.id] = s.cd; p.mp -= s.mp; this.events.push({ type: 'cast', skill: s.id }); }
+        if (this.cast(s)) { p.cds[s.id] = s.cd * (1 - Math.min(0.4, p.bonus.cdr ?? 0)); p.mp -= s.mp; this.events.push({ type: 'cast', skill: s.id }); }
       }
     }
     if (input.attack && !p.whirl && p.attackTimer <= 0 && p.actionLock <= 0.05) {
@@ -693,10 +696,13 @@ export class Game {
       const a = Math.random() * Math.PI * 2, r = rand(0.3, 1.4);
       this.drops.push({ id: this.nextId++, pos: { x: m.pos.x + Math.sin(a) * r, z: m.pos.z + Math.cos(a) * r }, kind, amount, item, age: 0 });
     };
-    if (Math.random() < 0.6 || m.elite || m.boss) add('gold', Math.round(m.level * rand(2, 6) * (m.elite ? 3 : m.boss ? 15 : 1)));
+    if (Math.random() < 0.6 || m.elite || m.boss) add('gold', Math.round(m.level * rand(2, 6) * (m.elite ? 3 : m.boss ? 15 : 1) * (1 + (this.player.bonus.gf ?? 0))));
     if (Math.random() < (m.elite ? 0.4 : 0.07)) add('potion', 1);
     const itemCount = m.boss ? 3 : m.elite ? (Math.random() < 0.7 ? 1 : 0) : Math.random() < 0.08 ? 1 : 0;
-    for (let i = 0; i < itemCount; i++) add('item', 1, makeItem(this.player.cls.id, m.level, rollRarity(m.boss ? 0.6 : m.elite ? 0.25 : 0)));
+    for (let i = 0; i < itemCount; i++) add('item', 1, makeItem(this.player.cls.id, m.level, rollRarity((m.boss ? 0.6 : m.elite ? 0.25 : 0) + (this.player.bonus.mf ?? 0) * 0.25)));
+    // 룬: 보통 1.5%, 정예 10%, 보스 2개
+    const runes = m.boss ? 2 : Math.random() < (m.elite ? 0.1 : 0.015) ? 1 : 0;
+    for (let i = 0; i < runes; i++) add('item', 1, makeRune(rollRune(m.level + (m.boss ? 3 : 0))));
     // 세트 아이템: 보스 35%, 정예 4%, 보통 0.4%
     if (Math.random() < (m.boss ? 0.35 : m.elite ? 0.04 : 0.004)) {
       const it = makeSetItem(this.player.cls.id, m.level, mapOf(m.pos).id === 'frost');
@@ -719,10 +725,15 @@ export class Game {
 
   // 더 좋은 장비면 자동 장착, 나머지는 가방에. 가방이 꽉 차면 자동 판매
   private takeItem(it: Item) {
-    const p = this.player, cur = p.equip[it.slot];
+    if (it.rune) {
+      if (this.toBag(it)) this.events.push({ type: 'loot', text: `룬: ${it.name}`, rarity: 'rare' });
+      else { this.player.gold += sellPrice(it); this.events.push({ type: 'loot', text: `가방이 가득 차 ${it.name} 판매`, rarity: 'rare' }); }
+      return;
+    }
+    const p = this.player, cur = p.equip[it.slot as Slot];
     const tag = `[${RARITY_NAME[it.rarity]}] ${itemName(it)}`;
     if (itemScore(it) > itemScore(cur)) {
-      p.equip[it.slot] = it;
+      p.equip[it.slot as Slot] = it;
       if (cur) this.toBag(cur);
       this.recalc();
       this.events.push({ type: 'loot', text: `장착: ${tag}`, rarity: it.rarity });
@@ -755,6 +766,11 @@ export class Game {
   canFit(it: Item) { return !!this.findSpot(it); }
 
   toBag(it: Item, gx?: number, gy?: number) {
+    // 룬은 같은 룬끼리 99개까지 겹쳐 쌓는다
+    if (it.rune) {
+      const st = this.player.bag.find((o) => o.rune === it.rune && (o.qty ?? 1) + (it.qty ?? 1) <= RUNE_STACK);
+      if (st) { st.qty = (st.qty ?? 1) + (it.qty ?? 1); return true; }
+    }
     const [w, h] = itemSize(it);
     const spot: [number, number] | null = gx !== undefined && gy !== undefined && this.bagFree(w, h, gx, gy) ? [gx, gy] : this.findSpot(it);
     if (!spot) return false;
@@ -783,7 +799,7 @@ export class Game {
   // ───────── 마을: 상점·대장간·거래소·여관 ─────────
   equipFromBag(i: number) {
     const p = this.player, it = p.bag[i];
-    if (!it) return;
+    if (!it || it.slot === 'rune') return false;
     const cur = p.equip[it.slot];
     p.bag.splice(i, 1);
     if (cur && !this.toBag(cur, it.gx, it.gy)) { p.bag.splice(i, 0, it); return false; }
@@ -798,6 +814,68 @@ export class Game {
     delete p.equip[slot];
     this.recalc();
     return true;
+  }
+
+  // ───────── 소켓 · 룬 ─────────
+  // where: 장착 부위 또는 가방 번호
+  itemAt(where: Slot | number) { return typeof where === 'number' ? this.player.bag[where] : this.player.equip[where]; }
+  socketRune(runeIdx: number, where: Slot | number): { ok: boolean; msg: string } {
+    const p = this.player, r = p.bag[runeIdx], it = this.itemAt(where);
+    if (!r?.rune || !it || it.rune) return { ok: false, msg: '' };
+    if (!it.sockets) return { ok: false, msg: '소켓이 없는 장비입니다. 대장장이에게 소켓을 뚫어 달라고 하세요.' };
+    if ((it.runes?.length ?? 0) >= it.sockets) return { ok: false, msg: '빈 소켓이 없습니다.' };
+    it.runes = [...(it.runes ?? []), r.rune];
+    if ((r.qty ?? 1) > 1) r.qty = (r.qty ?? 1) - 1; else p.bag.splice(runeIdx, 1);
+    this.recalc();
+    const w = runeWordOf(it);
+    return { ok: true, msg: w ? `룬어 「${w.name}」 완성! ${w.desc}` : `${r.name}을(를) ${itemName(it)}에 끼웠습니다.` };
+  }
+  // 대장장이: 소켓 뚫기 (소켓이 없는 무기·갑옷·투구)
+  socketCost(it: Item) { return Math.round(80 + it.ilvl * 25); }
+  addSocket(where: Slot | number): { ok: boolean; msg: string } {
+    const p = this.player, it = this.itemAt(where);
+    if (!it || it.rune) return { ok: false, msg: '' };
+    const mx = maxSockets(it);
+    if (!mx) return { ok: false, msg: '이 부위에는 소켓을 뚫을 수 없습니다.' };
+    if (it.sockets) return { ok: false, msg: '이미 소켓이 있습니다.' };
+    const cost = this.socketCost(it);
+    if (p.gold < cost) return { ok: false, msg: '골드가 부족합니다.' };
+    p.gold -= cost;
+    it.sockets = 1 + Math.floor(Math.random() * Math.min(mx, it.rarity === 'common' ? 4 : 2));
+    return { ok: true, msg: `소켓 ${it.sockets}개를 뚫었습니다!` };
+  }
+  // 대장장이: 룬 빼기 (룬은 가방으로 돌아온다)
+  unsocketCost(it: Item) { return Math.round(40 + it.ilvl * 12) * (it.runes?.length ?? 0); }
+  unsocket(where: Slot | number): { ok: boolean; msg: string } {
+    const p = this.player, it = this.itemAt(where);
+    if (!it?.runes?.length) return { ok: false, msg: '' };
+    const cost = this.unsocketCost(it);
+    if (p.gold < cost) return { ok: false, msg: '골드가 부족합니다.' };
+    const back = it.runes.map((id) => makeRune(id));
+    const free = BAG_W * BAG_H - p.bag.reduce((s, o) => s + itemSize(o)[0] * itemSize(o)[1], 0);
+    if (free < back.length) return { ok: false, msg: '가방에 자리가 없습니다.' };
+    p.gold -= cost; it.runes = [];
+    for (const r of back) this.toBag(r);
+    this.recalc();
+    return { ok: true, msg: '룬을 모두 빼서 가방에 넣었습니다.' };
+  }
+  // 대장장이: 같은 룬 3개 → 다음 룬 1개
+  runeCount(id: string) { return this.player.bag.filter((o) => o.rune === id).reduce((s, o) => s + (o.qty ?? 1), 0); }
+  combineRunes(id: string): { ok: boolean; msg: string } {
+    const p = this.player, nx = nextRune(id), cost = 50 + (runeById(id)?.lv ?? 1) * 20;
+    if (!nx) return { ok: false, msg: '더 높은 룬이 없습니다.' };
+    if (this.runeCount(id) < 3) return { ok: false, msg: '같은 룬이 3개 필요합니다.' };
+    if (p.gold < cost) return { ok: false, msg: '골드가 부족합니다.' };
+    p.gold -= cost;
+    let need = 3;
+    for (let i = p.bag.length - 1; i >= 0 && need > 0; i--) {
+      const o = p.bag[i];
+      if (o.rune !== id) continue;
+      const take = Math.min(need, o.qty ?? 1); need -= take; o.qty = (o.qty ?? 1) - take;
+      if (o.qty <= 0) p.bag.splice(i, 1);
+    }
+    this.toBag(makeRune(nx.id));
+    return { ok: true, msg: `${runeById(id)!.name} 3개 → ${nx.name}!` };
   }
 
   sell(i: number) {

@@ -1,7 +1,8 @@
 import type { Game } from '../core/game';
 import { potionPrice } from '../core/game';
-import { iconUrl } from '../data/classes';
-import { buyPrice, enhanceCost, ENH_RATE, itemIcon, itemMods, itemName, itemStats, MAX_PLUS, RARITY_COLOR, RARITY_NAME, sellPrice, SLOT_NAME, SLOTS, setById } from '../core/loot';
+import { buyPrice, enhanceCost, ENH_RATE, itemMods, itemName, itemStats, MAX_PLUS, maxSockets, RARITY_COLOR, RARITY_NAME, sellPrice, SLOT_NAME, SLOTS, setById, socketLine } from '../core/loot';
+import { itemImg } from './panels';
+import { nextRune, RUNES } from '../core/runes';
 import type { Item, Slot } from '../core/types';
 import { npcLines, type NpcDef } from '../core/world';
 import { sound } from '../audio/sound';
@@ -11,9 +12,9 @@ const $ = (id: string) => document.getElementById(id)!;
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 export function itemRow(it: Item, buttons: string, extra = '') {
-  return `<div class="item ic" style="--rc:${RARITY_COLOR[it.rarity]}"><img src="${iconUrl(itemIcon(it))}" alt=""><b style="color:${RARITY_COLOR[it.rarity]}">${esc(itemName(it))}</b>
+  return `<div class="item ic" style="--rc:${RARITY_COLOR[it.rarity]}"><span class="ii">${itemImg(it)}</span><b style="color:${RARITY_COLOR[it.rarity]}">${esc(itemName(it))}${(it.qty ?? 1) > 1 ? ` × ${it.qty}` : ''}</b>
     <div class="btns">${buttons}</div>
-    <small>${SLOT_NAME[it.slot]} · ${it.set ? `${setById(it.set)?.name} 세트` : RARITY_NAME[it.rarity]} · Lv.${it.ilvl} · ${esc(itemStats(it))}${extra}</small>${it.mods ? `<small class="mods">${itemMods(it).map(esc).join(' · ')}</small>` : ''}</div>`;
+    <small>${SLOT_NAME[it.slot]} · ${it.set ? `${setById(it.set)?.name} 세트` : RARITY_NAME[it.rarity]} · Lv.${it.ilvl} · ${esc(itemStats(it))}${extra}</small>${it.mods ? `<small class="mods">${itemMods(it).map(esc).join(' · ')}</small>` : ''}${it.sockets ? `<small class="sock">${esc(socketLine(it))}</small>` : ''}</div>`;
 }
 
 export class ShopUI {
@@ -91,7 +92,7 @@ export class ShopUI {
         break;
       }
       case 'smith': {
-        this.tabs([['equip', '장착 장비'], ['bag', '가방 장비']]);
+        this.tabs([['equip', '장착 장비'], ['bag', '가방 장비'], ['socket', '소켓'], ['rune', '룬 합성']]);
         const rowFor = (it: Item, ref: string) => {
           const plus = it.plus ?? 0;
           if (plus >= MAX_PLUS) return itemRow(it, '<button disabled>최대</button>');
@@ -99,11 +100,28 @@ export class ShopUI {
           const risk = plus >= 6 ? ' · 실패 시 -1단계' : '';
           return itemRow(it, `<button data-act="enh" data-ref="${ref}" ${p.gold < cost ? 'disabled' : ''}>+${plus + 1} 강화 (${cost})</button>`, ` · <b style="color:${rate >= 70 ? '#8fe08a' : rate >= 40 ? '#ffd24a' : '#ff8a7a'}">성공 ${rate}%</b>${risk}`);
         };
-        if (this.tab === 'equip') {
+        // 소켓 뚫기 · 룬 빼기
+        const sockRow = (it: Item, ref: string) => {
+          const b: string[] = [];
+          if (!it.sockets && maxSockets(it)) b.push(`<button data-act="sockAdd" data-ref="${ref}" ${p.gold < g.socketCost(it) ? 'disabled' : ''}>소켓 뚫기 (${g.socketCost(it)})</button>`);
+          if (it.runes?.length) b.push(`<button data-act="sockOut" data-ref="${ref}" class="alt" ${p.gold < g.unsocketCost(it) ? 'disabled' : ''}>룬 빼기 (${g.unsocketCost(it)})</button>`);
+          return b.length ? itemRow(it, b.join('')) : '';
+        };
+        if (this.tab === 'socket') {
+          const rows = [...SLOTS.filter((s) => p.equip[s]).map((s) => sockRow(p.equip[s]!, s)), ...p.bag.map((it, i) => (it.rune ? '' : sockRow(it, String(i))))].join('');
+          h = `<p class="note">무기·투구·갑옷에 소켓을 뚫을 수 있습니다 (일반 장비는 최대 4개, 나머지는 2개). 소켓이 이미 있으면 다시 뚫을 수 없습니다. 룬을 빼면 룬은 가방으로 돌아옵니다.</p><div class="items">${rows || '<div class="empty">손볼 장비가 없습니다.</div>'}</div>`;
+        } else if (this.tab === 'rune') {
+          const have = RUNES.filter((r) => g.runeCount(r.id) > 0);
+          h = `<p class="note">같은 룬 3개를 한 단계 위 룬 1개로 합성합니다.</p><div class="items">${have.map((r) => {
+            const nx = nextRune(r.id), cost = 50 + r.lv * 20, n = g.runeCount(r.id);
+            return `<div class="item ic"><span class="ii"><span class="rune-ic" style="--rc:${r.color}">${r.glyph}</span></span><b style="color:${r.color}">${r.name} × ${n}</b>
+              <div class="btns">${nx ? `<button data-act="runeUp" data-id="${r.id}" ${n < 3 || p.gold < cost ? 'disabled' : ''}>3개 → ${nx.name} (${cost})</button>` : '<button disabled>최고 룬</button>'}</div></div>`;
+          }).join('') || '<div class="empty">가진 룬이 없습니다. 룬은 몬스터에게서 가끔 떨어집니다.</div>'}</div>`;
+        } else if (this.tab === 'equip') {
           const eq = SLOTS.filter((s) => p.equip[s]);
           h = `<div class="items">${eq.map((s) => rowFor(p.equip[s]!, s)).join('') || '<div class="empty">장착한 장비가 없습니다.</div>'}</div>`;
         } else {
-          h = `${bagHead}<div class="items">${p.bag.map((it, i) => rowFor(it, String(i))).join('') || '<div class="empty">가방이 비어 있습니다.</div>'}</div>`;
+          h = `${bagHead}<div class="items">${p.bag.map((it, i) => (it.rune ? '' : rowFor(it, String(i)))).join('') || '<div class="empty">가방이 비어 있습니다.</div>'}</div>`;
         }
         break;
       }
@@ -151,6 +169,12 @@ export class ShopUI {
         this.msg(r.msg, r.ok ? 'good' : 'bad');
         break;
       }
+      case 'sockAdd': case 'sockOut': {
+        const ref = b.dataset.ref!, w = /^\d+$/.test(ref) ? Number(ref) : (ref as Slot);
+        const r = b.dataset.act === 'sockAdd' ? g.addSocket(w) : g.unsocket(w);
+        sound.anvil(r.ok); this.msg(r.msg, r.ok ? 'good' : 'bad'); break;
+      }
+      case 'runeUp': { const r = g.combineRunes(b.dataset.id!); sound.anvil(r.ok); this.msg(r.msg, r.ok ? 'good' : 'bad'); break; }
       case 'mbuy': { const m = g.buyListing(g.market[i]); this.msg(m, m.includes('구입') ? 'good' : 'bad'); break; }
       case 'list': { const m = g.list(i, Number(b.dataset.p)); this.msg(m, m.includes('등록했') ? 'good' : 'bad'); break; }
       case 'unlist': g.unlist(g.market[i]); this.msg('등록을 취소했습니다.'); break;

@@ -527,7 +527,7 @@ export class Scene3D {
     this.shake = Math.min(1.6, Math.max(this.shake, this.vfx.shake)); this.vfx.shake = 0;
     const sh = this.shake > 0 ? (Math.random() - 0.5) * this.shake * 0.6 : 0;
     this.shake = Math.max(0, this.shake - dt * 3);
-    this.camera.position.set(this.camTarget.x + sh, 11.5 * dist, this.camTarget.z + 9 * dist + sh);
+    this.camera.position.set(this.camTarget.x + sh, 10.3 * dist, this.camTarget.z + 8 * dist + sh);
     this.camera.lookAt(this.camTarget.x, 1, this.camTarget.z);
     this.sun.position.set(this.camTarget.x - 12, 24, this.camTarget.z + 10);
     this.sun.target.position.copy(this.camTarget);

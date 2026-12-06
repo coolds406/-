@@ -22,7 +22,8 @@ export type SkillKind =
   | 'meteor'     // 잠시 뒤 떨어지는 큰 폭발
   | 'field';     // 한동안 남아 주기적으로 피해(·회복)를 주는 장판
 
-export type PassiveStat = 'hpPct' | 'mpPct' | 'atkPct' | 'defPct' | 'crit' | 'critDmg' | 'speedPct' | 'leech' | 'dodge' | 'mpRegenPct';
+export type PassiveStat = 'hpPct' | 'mpPct' | 'atkPct' | 'defPct' | 'crit' | 'critDmg' | 'speedPct' | 'leech' | 'dodge' | 'mpRegenPct'
+  | 'mf' | 'gf' | 'hpRegen' | 'cdr';
 
 export interface SkillDef {
   id: string;
@@ -90,11 +91,13 @@ export interface ClassDef {
 
 export type Rarity = 'common' | 'magic' | 'rare' | 'legendary' | 'set';
 export type Slot = 'weapon' | 'helm' | 'armor' | 'gloves' | 'boots' | 'ring' | 'amulet';
+// 가방에 들어가는 물건: 장비(Slot) 또는 룬. 룬은 장착하지 않고 장비의 소켓에 끼운다
+export type ItemSlot = Slot | 'rune';
 
 export interface Item {
   id: number;
   name: string;
-  slot: Slot;
+  slot: ItemSlot;
   rarity: Rarity;
   ilvl: number;
   atk: number; def: number; hp: number; crit: number;
@@ -104,6 +107,11 @@ export interface Item {
   set?: string;    // 세트 id
   cls?: ClassId;
   gx?: number; gy?: number; // 가방 칸 위치
+  tiers?: Partial<Record<PassiveStat, number>>; // 옵션 등급 (1~5)
+  sockets?: number;  // 소켓 수
+  runes?: string[];  // 끼운 룬 (순서가 룬어를 정한다)
+  rune?: string;     // 룬 아이템이면 룬 id
+  qty?: number;      // 겹쳐 쌓인 수 (룬)
 }
 
 export interface Listing { item: Item; price: number; mine: boolean; t: number }

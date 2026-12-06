@@ -1,4 +1,5 @@
-import type { ClassId, Item, PassiveStat, Rarity, Slot } from './types';
+import type { ClassId, Item, ItemSlot, PassiveStat, Rarity, Slot } from './types';
+import { allMods, runeById, runeWordOf } from './runes';
 import { pick, rand } from './rng';
 
 // ───────── 아이템 ─────────
@@ -7,11 +8,11 @@ import { pick, rand } from './rng';
 // 마법·희귀·전설 등급은 무작위 추가 능력치(옵션)가 붙고, 세트 아이템은 모아 입으면 세트 효과가 켜진다.
 
 export const SLOTS: Slot[] = ['weapon', 'helm', 'armor', 'gloves', 'boots', 'ring', 'amulet'];
-export const SLOT_NAME: Record<Slot, string> = { weapon: '무기', helm: '투구', armor: '갑옷', gloves: '장갑', boots: '장화', ring: '반지', amulet: '목걸이' };
+export const SLOT_NAME: Record<ItemSlot, string> = { weapon: '무기', helm: '투구', armor: '갑옷', gloves: '장갑', boots: '장화', ring: '반지', amulet: '목걸이', rune: '룬' };
 export const RARITY_NAME: Record<Rarity, string> = { common: '일반', magic: '마법', rare: '희귀', legendary: '전설', set: '세트' };
 export const RARITY_COLOR: Record<Rarity, string> = { common: '#d9d4c7', magic: '#6aa8ff', rare: '#ffd84a', legendary: '#ff8a2a', set: '#5ae07a' };
 const MULT: Record<Rarity, number> = { common: 1, magic: 1.3, rare: 1.65, legendary: 2.2, set: 1.9 };
-const MOD_COUNT: Record<Rarity, [number, number]> = { common: [0, 0], magic: [1, 2], rare: [2, 3], legendary: [3, 4], set: [0, 0] };
+const MOD_COUNT: Record<Rarity, [number, number]> = { common: [0, 0], magic: [1, 2], rare: [3, 4], legendary: [4, 5], set: [0, 0] };
 
 // 아이콘: [game-icons 그림, 재질]. 재질은 tools/build-icons.mjs의 MATS
 export interface Base { name: string; icon: string; mat: string; size: [number, number] }
@@ -63,17 +64,30 @@ export const MOD_INFO: Record<PassiveStat, [string, number, string, number, numb
   mpPct: ['최대 마나', 100, '%', 0.05, 0.1, 0.003], crit: ['치명타 확률', 100, '%', 0.01, 0.025, 0.0006], critDmg: ['치명타 피해', 100, '%', 0.06, 0.14, 0.004],
   speedPct: ['이동 속도', 100, '%', 0.02, 0.05, 0.001], leech: ['생명력 흡수', 100, '%', 0.008, 0.02, 0.0005], dodge: ['회피', 100, '%', 0.01, 0.03, 0.0008],
   mpRegenPct: ['마나 회복', 100, '%', 0.1, 0.25, 0.006],
+  mf: ['마법 아이템 발견', 100, '%', 0.06, 0.15, 0.004], gf: ['골드 획득', 100, '%', 0.1, 0.25, 0.006],
+  hpRegen: ['초당 체력 회복', 100, '%', 0.002, 0.005, 0.0001], cdr: ['재사용 대기시간 감소', 100, '%', 0.02, 0.05, 0.001],
 };
+// 옵션 이름: 첫 옵션은 앞말(접두), 둘째 옵션은 뒷말(접미)이 된다 — 예) 날카로운 장검 · 여우의
+const AFFIX: Record<PassiveStat, [string, string]> = {
+  atkPct: ['날카로운', '힘의'], defPct: ['단단한', '거북의'], hpPct: ['튼튼한', '곰의'], mpPct: ['푸른', '현자의'], crit: ['정확한', '매의'],
+  critDmg: ['잔인한', '처형자의'], speedPct: ['날랜', '여우의'], leech: ['굶주린', '흡혈귀의'], dodge: ['흐릿한', '그림자의'], mpRegenPct: ['맑은', '샘물의'],
+  mf: ['운 좋은', '행운의'], gf: ['탐욕스러운', '상인의'], hpRegen: ['되살아나는', '트롤의'], cdr: ['재빠른', '시간의'],
+};
+// 희귀 아이템 이름: 두 낱말을 무작위로
+const RARE_A = ['잿불', '망령', '폭풍', '서리', '피', '뼈', '그림자', '심연', '천둥', '해골', '까마귀', '늑대'];
+const RARE_B = ['송곳니', '울음', '손길', '맹세', '사슬', '눈', '심장', '날개', '발톱', '속삭임', '왕관', '낫'];
+export const TIER_NAME = ['', 'I', 'II', 'III', 'IV', 'V'];
 // 부위마다 잘 붙는 옵션
 const MOD_POOL: Record<Slot, PassiveStat[]> = {
-  weapon: ['atkPct', 'crit', 'critDmg', 'leech'], helm: ['hpPct', 'defPct', 'mpPct', 'mpRegenPct'], armor: ['hpPct', 'defPct', 'dodge'],
-  gloves: ['atkPct', 'crit', 'leech', 'critDmg'], boots: ['speedPct', 'dodge', 'defPct'], ring: ['crit', 'critDmg', 'atkPct', 'mpRegenPct', 'leech'],
-  amulet: ['hpPct', 'atkPct', 'mpPct', 'critDmg', 'speedPct'],
+  weapon: ['atkPct', 'crit', 'critDmg', 'leech', 'speedPct', 'cdr'], helm: ['hpPct', 'defPct', 'mpPct', 'mpRegenPct', 'mf', 'cdr', 'hpRegen'], armor: ['hpPct', 'defPct', 'dodge', 'hpRegen', 'mpPct'],
+  gloves: ['atkPct', 'crit', 'leech', 'critDmg', 'gf'], boots: ['speedPct', 'dodge', 'defPct', 'mf', 'gf', 'hpRegen'], ring: ['crit', 'critDmg', 'atkPct', 'mpRegenPct', 'leech', 'mf', 'cdr'],
+  amulet: ['hpPct', 'atkPct', 'mpPct', 'critDmg', 'speedPct', 'mf', 'gf', 'cdr', 'hpRegen'],
 };
-const PREFIX: Record<Rarity, string[]> = {
-  common: ['낡은', '평범한', '튼튼한'], magic: ['날카로운', '단단한', '푸른빛', '빛바랜'], rare: ['잿불의', '망령의', '폭풍의', '서리의', '피에 젖은'],
-  legendary: ['왕관 없는 왕의', '첫 불꽃의', '무덤지기의', '별을 삼킨', '잊힌 신의'], set: [],
-};
+// 소켓: 부위마다 최대 개수. 일반 장비일수록 소켓이 잘 붙는다 (룬어 재료)
+const MAX_SOCKETS: Partial<Record<Slot, number>> = { weapon: 3, armor: 4, helm: 3 };
+const SOCKET_CHANCE: Record<Rarity, [number, number]> = { common: [0.35, 4], magic: [0.2, 2], rare: [0.12, 1], legendary: [0.15, 1], set: [0, 0] };
+export const maxSockets = (it: Item) => (it.slot === 'rune' ? 0 : it.slot === 'weapon' ? Math.min(4, itemSize(it)[0] * itemSize(it)[1]) : MAX_SOCKETS[it.slot] ?? 0);
+const LEGEND = ['왕관 없는 왕의', '첫 불꽃의', '무덤지기의', '별을 삼킨', '잊힌 신의', '심연을 본', '마지막 기사의'];
 
 // ───────── 세트 ─────────
 export interface SetPiece { slot: Slot; name: string }
@@ -137,23 +151,40 @@ function baseStats(it: Item, m: number) {
     case 'amulet': it.hp = Math.round(L * 2.5 * m); it.atk = Math.round(L * 0.3 * m); break;
   }
 }
-const modValue = (k: PassiveStat, ilvl: number, mult = 1) => { const [, , , lo, hi, per] = MOD_INFO[k]; return +(rand(lo, hi) * mult + per * ilvl).toFixed(4); };
+// 옵션 등급: 아이템 레벨이 높을수록 높은 등급(I~V)이 나오고, 등급이 높을수록 값이 크다
+const rollTier = (ilvl: number) => Math.max(1, Math.min(5, 1 + Math.floor(ilvl / 7) - (Math.random() < 0.4 ? 1 : 0) + (Math.random() < 0.08 ? 1 : 0)));
+const modValue = (k: PassiveStat, ilvl: number, mult = 1, tier = 2) => { const [, , , lo, hi, per] = MOD_INFO[k]; return +(rand(lo, hi) * (0.55 + tier * 0.22) * mult + per * ilvl * 0.6).toFixed(4); };
+function rollSockets(it: Item) {
+  const [ch, most] = SOCKET_CHANCE[it.rarity], mx = Math.min(most, maxSockets(it));
+  if (mx > 0 && Math.random() < ch) it.sockets = 1 + Math.floor(Math.random() * mx);
+}
 
 export function makeItem(cls: ClassId, ilvl: number, rarity: Rarity, slot: Slot = pick<Slot>(['weapon', 'weapon', 'helm', 'armor', 'armor', 'gloves', 'boots', 'ring', 'amulet'])): Item {
   const m = MULT[rarity] * (0.85 + Math.random() * 0.3);
   const base = baseFor(cls, slot, tierOf(ilvl));
-  const it: Item = { id: itemId++, name: rarity === 'common' ? base.name : `${pick(PREFIX[rarity])} ${base.name}`, slot, rarity, ilvl, atk: 0, def: 0, hp: 0, crit: 0, icon: iconId(base.icon, base.mat), cls };
+  const it: Item = { id: itemId++, name: base.name, slot, rarity, ilvl, atk: 0, def: 0, hp: 0, crit: 0, icon: iconId(base.icon, base.mat), cls };
   baseStats(it, m);
   const [lo, hi] = MOD_COUNT[rarity], n = lo + Math.floor(Math.random() * (hi - lo + 1));
+  const keys: PassiveStat[] = [];
   if (n) {
-    const pool = [...MOD_POOL[slot]], mods: Item['mods'] = {};
+    const pool = [...MOD_POOL[slot]], mods: Item['mods'] = {}, tiers: Item['tiers'] = {};
     for (let i = 0; i < n && pool.length; i++) {
-      const k = pool.splice(Math.floor(Math.random() * pool.length), 1)[0];
-      mods[k] = modValue(k, ilvl, rarity === 'legendary' ? 1.5 : 1);
+      const k = pool.splice(Math.floor(Math.random() * pool.length), 1)[0], t = rarity === 'legendary' ? Math.min(5, rollTier(ilvl) + 1) : rollTier(ilvl);
+      mods[k] = modValue(k, ilvl, rarity === 'legendary' ? 1.4 : 1, t); tiers[k] = t; keys.push(k);
     }
-    it.mods = mods;
+    it.mods = mods; it.tiers = tiers;
   }
+  if (rarity === 'magic') it.name = `${AFFIX[keys[0]][0]} ${base.name}${keys[1] ? ` · ${AFFIX[keys[1]][1]}` : ''}`;
+  if (rarity === 'rare') it.name = `${pick(RARE_A)} ${pick(RARE_B)} (${base.name})`;
+  if (rarity === 'legendary') it.name = `${pick(LEGEND)} ${base.name}`;
+  rollSockets(it);
   return it;
+}
+
+// 룬 아이템 (겹쳐 쌓인다)
+export function makeRune(id: string, qty = 1): Item {
+  const d = runeById(id)!;
+  return { id: itemId++, name: d.name, slot: 'rune', rarity: 'common', ilvl: d.lv, atk: 0, def: 0, hp: 0, crit: 0, rune: id, qty };
 }
 
 // 세트 아이템: 직업에 맞는 세트 가운데 레벨이 되는 것. 고원 세트는 고원에서만
@@ -175,15 +206,16 @@ export function makeSetItem(cls: ClassId, ilvl: number, frost: boolean): Item | 
 
 // 예전 저장의 아이템: 아이콘이 없으면 이름과 부위로 추정
 export function itemIcon(i: Item): string {
+  if (i.rune) return '';
   if (i.icon) return i.icon;
   const cls: ClassId = i.cls ?? (i.name.includes('단검') ? 'rogue' : i.name.includes('궁') || i.name.includes('사냥꾼') ? 'archer' : i.name.includes('지팡이') || i.name.includes('로브') ? 'mage' : 'warrior');
-  const b = baseFor(cls, i.slot, tierOf(i.ilvl));
+  const b = baseFor(cls, i.slot as Slot, tierOf(i.ilvl));
   return iconId(b.icon, b.mat);
 }
 const SIZE_BY_ICON = new Map<string, [number, number]>();
 for (const c of Object.values(BASES)) for (const list of Object.values(c)) for (const b of list!) SIZE_BY_ICON.set(b.icon, b.size);
 for (const list of Object.values(JEWEL)) for (const b of list!) SIZE_BY_ICON.set(b.icon, b.size);
-export const itemSize = (i: Item): [number, number] => SIZE_BY_ICON.get(itemIcon(i).replace(/^x_/, '').replace(/_[a-z]+$/, '')) ?? [1, 1];
+export const itemSize = (i: Item): [number, number] => i.rune ? [1, 1] : SIZE_BY_ICON.get(itemIcon(i).replace(/^x_/, '').replace(/_[a-z]+$/, '')) ?? [1, 1];
 // 아이콘 목록 (빌드 도구가 쓴다)
 export function allItemIcons(): { id: string; icon: string; mat: string; size: [number, number] }[] {
   const out = new Map<string, { id: string; icon: string; mat: string; size: [number, number] }>();
@@ -202,8 +234,9 @@ export function eff(i: Item) {
   return { atk: Math.round(i.atk * m), def: Math.round(i.def * m), hp: Math.round(i.hp * m), crit: i.crit };
 }
 const modScore = (mods?: Item['mods']) => Object.entries(mods ?? {}).reduce((s, [, v]) => s + (v ?? 0) * 300, 0);
-export const itemScore = (i?: Item) => { if (!i) return 0; const e = eff(i); return e.atk * 2 + e.def * 1.5 + e.hp * 0.2 + e.crit * 400 + modScore(i.mods) + (i.set ? 25 : 0); };
-export const sellPrice = (i: Item) => Math.round(itemScore(i) * 0.6 + 3);
+const socketScore = (i: Item) => (i.sockets ?? 0) * 4;
+export const itemScore = (i?: Item) => { if (!i) return 0; const e = eff(i); return e.atk * 2 + e.def * 1.5 + e.hp * 0.2 + e.crit * 400 + modScore(allMods(i)) + socketScore(i) + (i.set ? 25 : 0); };
+export const sellPrice = (i: Item) => (i.rune ? Math.round((runeById(i.rune)?.lv ?? 1) * 8 * (i.qty ?? 1)) : Math.round(itemScore(i) * 0.6 + 3));
 export const buyPrice = (i: Item) => Math.round(sellPrice(i) * 4 + 10);
 export const itemName = (i: Item) => `${i.plus ? `+${i.plus} ` : ''}${i.name}`;
 
@@ -221,7 +254,14 @@ export function itemStats(i: Item) {
   if (e.crit) s.push(`치명타 +${(e.crit * 100).toFixed(1)}%`);
   return s.join(' · ');
 }
-export const itemMods = (i: Item) => Object.entries(i.mods ?? {}).map(([k, v]) => modText(k, v ?? 0));
+export const itemMods = (i: Item) => Object.entries(i.mods ?? {}).map(([k, v]) => `${modText(k, v ?? 0)}${i.tiers?.[k as PassiveStat] ? ` [${TIER_NAME[i.tiers[k as PassiveStat]!]}]` : ''}`);
+// 소켓 줄: 룬어 이름 + 끼운 룬 + 빈 소켓
+export function socketLine(i: Item) {
+  if (!i.sockets) return '';
+  const r = i.runes ?? [], w = runeWordOf(i);
+  const parts = Array.from({ length: i.sockets }, (_, k) => (r[k] ? runeById(r[k])?.name.replace('의 룬', '') : '빈 소켓'));
+  return `${w ? `룬어 「${w.name}」 · ` : ''}소켓 ${r.length}/${i.sockets}: ${parts.join(' - ')}`;
+}
 
 // 장착한 세트 조각 수와 켜진 세트 효과
 export function setCounts(equip: Partial<Record<Slot, Item>>) {
