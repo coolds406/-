@@ -5,7 +5,7 @@ import { RARITY_COLOR } from '../core/loot';
 import type { Scene3D } from '../render/scene';
 import { SLOT_COUNT } from '../core/game';
 import { iconUrl } from '../data/classes';
-import { BANDIT_CAMP, BOSSES, BUILDINGS, CAMP, inRect, LAKE, mapOf, npcVisible, NPCS, PASSES, WAYPOINTS, zoneAt, type GameMap } from '../core/world';
+import { BANDIT_CAMP, BOSSES, BUILDINGS, CAMP, CITY, CITY_BUILDINGS, inRect, LAKE, mapOf, npcVisible, NPCS, PASSES, WAYPOINTS, zoneAt, type GameMap } from '../core/world';
 import { KIND_NAME, questById } from '../core/quests';
 
 const $ = (id: string) => document.getElementById(id)!;
@@ -193,6 +193,19 @@ export class Hud {
     const x = bg.getContext('2d')!, B = M.bounds, T = M.town.rect;
     const band = (z0: number, z1: number, col: string) => { const [, a] = this.mapXY(0, z0, bg), [, b] = this.mapXY(0, z1, bg); x.fillStyle = col; x.fillRect(0, a, bg.width, b - a); };
     const rect = (r: { minX: number; maxX: number; minZ: number; maxZ: number }, col: string) => { const [a, b] = this.mapXY(r.minX, r.minZ, bg), [a2, b2] = this.mapXY(r.maxX, r.maxZ, bg); x.fillStyle = col; x.fillRect(a, b, a2 - a, b2 - b); };
+    if (M.modern) {
+      // 도시: 회색 블록 + 밝은 도로 + 건물
+      x.fillStyle = '#3a3e46'; x.fillRect(0, 0, bg.width, bg.height);
+      x.fillStyle = '#7c8088';
+      for (const ax of CITY.avenues) rect({ minX: ax - CITY.half, maxX: ax + CITY.half, minZ: B.minZ, maxZ: B.maxZ }, '#7c8088');
+      for (const sz of CITY.streets) rect({ minX: B.minX, maxX: B.maxX, minZ: sz - CITY.half, maxZ: sz + CITY.half }, '#7c8088');
+      const [px, py] = this.mapXY(T.minX + (T.maxX - T.minX) / 2, M.town.plaza.z, bg), [rx] = this.mapXY(T.minX + (T.maxX - T.minX) / 2 + 19, 0, bg);
+      x.fillStyle = '#3e5a3a'; x.beginPath(); x.arc(px, py, rx - px, 0, 7); x.fill();
+      x.fillStyle = '#9a9ca4'; x.beginPath(); x.arc(px, py, (rx - px) * 0.52, 0, 7); x.fill();
+      for (const b of CITY_BUILDINGS) rect({ minX: b.x - b.s * 0.8, maxX: b.x + b.s * 0.8, minZ: b.z - b.s * 0.8, maxZ: b.z + b.s * 0.8 }, '#5a6a8a');
+      for (const w of WAYPOINTS) { if (w.map !== M.id) continue; const [a, b] = this.mapXY(w.pos.x, w.pos.z, bg); x.fillStyle = '#7ab8ff'; x.fillRect(a - 2.5, b - 2.5, 5, 5); }
+      return bg;
+    }
     if (M.snow) { band(B.minZ, -30, '#4a5466'); band(-30, B.maxZ, '#8a96a8'); rect(LAKE, '#7aa8c8'); }
     else { band(B.minZ, -72, '#2a2230'); band(-72, -22, '#3a3632'); band(-22, B.maxZ, '#2c3a22'); rect(CAMP, '#5a5030'); rect(BANDIT_CAMP, '#4a3024'); }
     // 길
@@ -222,7 +235,7 @@ export class Hud {
     const x = c.getContext('2d')!;
     x.clearRect(0, 0, c.width, c.height);
     x.drawImage(this.mapBg.get(M.id)!, 0, 0);
-    const here = (p: { x: number }) => (p.x > 200) === (M.id === 'frost');
+    const here = (p: { x: number; z: number }) => mapOf(p) === M;
     for (const n of NPCS) {
       if (!here(n.pos) || !npcVisible(n, g.flags)) continue;
       const mk = g.npcMark(n.id), [a, b] = this.mapXY(n.pos.x, n.pos.z, c);

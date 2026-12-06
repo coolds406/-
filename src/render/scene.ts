@@ -15,6 +15,7 @@ import { COMBAT_IDLE, COMBO, GAIT, HA, makeHero, makeMonster, MONSTER_LOOK, SKIL
 import { classById, skillById } from '../data/classes';
 import type { HumanAnimator } from './assets';
 import { bake, buildNpcs, buildTown, label, type NpcRig, type Roof } from './town';
+import { buildCity, cityGround, driveCars, type Car } from './city';
 
 // 지역별 분위기: 안개색, 안개 시작·끝 거리, 하늘빛 세기
 const AMBIENCE: Record<string, { fog: number; near: number; far: number; hemi: number; sun: number }> = {
@@ -29,6 +30,7 @@ const AMBIENCE: Record<string, { fog: number; near: number; far: number; hemi: n
   frostwood: { fog: 0x7a8698, near: 20, far: 56, hemi: 1.2, sun: 1.6 },
   lake: { fog: 0x6a8aa8, near: 20, far: 58, hemi: 1.25, sun: 1.7 },
   ruins: { fog: 0x4a5468, near: 16, far: 48, hemi: 1.0, sun: 1.3 },
+  lumen: { fog: 0x3a4660, near: 40, far: 110, hemi: 1.35, sun: 2.0 },
 };
 // 화면 마감: 비네팅 · 대비/채도 · 지역별 색조 · 체력이 낮으면 붉은 맥박
 const GRADE = {
@@ -54,7 +56,7 @@ const GRADE_TINT: Record<string, THREE.Vector3> = {
   town: new THREE.Vector3(1.05, 1.0, 0.94), forest: new THREE.Vector3(0.98, 1.03, 0.96), grave: new THREE.Vector3(0.96, 0.94, 1.04),
   crypt: new THREE.Vector3(0.98, 0.92, 1.06), camp: new THREE.Vector3(1.04, 1.0, 0.94), banditCamp: new THREE.Vector3(1.06, 0.98, 0.92),
   hold: new THREE.Vector3(1.0, 1.0, 1.04), pass: new THREE.Vector3(0.96, 1.0, 1.08), frostwood: new THREE.Vector3(0.95, 1.0, 1.08),
-  lake: new THREE.Vector3(0.94, 1.0, 1.08), ruins: new THREE.Vector3(0.97, 0.96, 1.06),
+  lake: new THREE.Vector3(0.94, 1.0, 1.08), ruins: new THREE.Vector3(0.97, 0.96, 1.06), lumen: new THREE.Vector3(0.98, 1.0, 1.06),
 };
 // 서리 군주를 쓰러뜨리면 고원의 눈보라가 걷힌다
 const CLEAR_SKY: Record<string, Partial<{ fog: number; near: number; far: number }>> = {
@@ -186,6 +188,7 @@ export class Scene3D {
   }
 
   private buildMapGround(map: GameMap) {
+    if (map.modern) { this.scene.add(cityGround()); return; }
     const { minX, maxX, minZ, maxZ } = map.bounds;
     const T = map.town.rect, snow = map.snow;
     const pad = 30, w = maxX - minX + pad * 2, d = maxZ - minZ + pad * 2;
@@ -347,6 +350,11 @@ export class Scene3D {
     const town = buildTown(this.scene);
     this.roofs = town.roofs;
     stat.add(town.stat);
+    const city = buildCity(this.scene);
+    stat.add(city.stat);
+    for (const b of city.tall) this.tall.push({ ...b, fade: 1, mats: null });
+    this.cars = city.cars; this.cityOrb = city.orb;
+    town.lights.push(...city.lights);
     this.scene.add(bake(stat));
     this.npcs = buildNpcs(this.scene);
     // 마을 등불 · 무덤 입구 횃불: 조명 2개를 가장 가까운 등불 자리로 옮겨 쓴다 (조명 수가 많으면 모바일이 느려짐)
@@ -469,9 +477,14 @@ export class Scene3D {
     this.sun.target.position.copy(this.camTarget);
     this.torch.position.set(p.pos.x - 1, 4.5, p.pos.z + 1.5);
     // 골짜기: 떠다니는 잿가루 (이야기가 끝나면 그친다) · 고원: 내리는 눈 (서리 군주가 쓰러지면 약해진다)
-    const snowy = mapOf(p.pos).snow, am = this.ash.material as THREE.PointsMaterial;
+    const here = mapOf(p.pos);
+    if (here.modern) {
+      driveCars(this.cars, dt, new THREE.Vector3(p.pos.x, 0, p.pos.z));
+      if (this.cityOrb) { this.cityOrb.position.y = 3.7 + Math.sin(t * 1.5) * 0.25; this.cityOrb.rotation.y = t * 0.6; }
+    }
+    const snowy = here.snow, am = this.ash.material as THREE.PointsMaterial;
     am.color.setHex(snowy ? 0xeef4ff : 0xffa060); am.size = snowy ? 0.13 : 0.08;
-    am.opacity = snowy ? (g.flags.has('frostLordDead') ? 0.35 : 0.9) : g.flags.has('ashEnd') ? 0 : 0.8;
+    am.opacity = here.modern ? 0 : snowy ? (g.flags.has('frostLordDead') ? 0.35 : 0.9) : g.flags.has('ashEnd') ? 0 : 0.8;
     am.blending = snowy ? THREE.NormalBlending : THREE.AdditiveBlending;
     this.ash.visible = am.opacity > 0;
     this.ash.position.set(this.camTarget.x, snowy ? -((t * 1.6) % 6) : 0, this.camTarget.z);
@@ -655,14 +668,23 @@ export class Scene3D {
 
   // 쓰러진 몬스터: 무너지는 동작(늑대는 옆으로 쓰러짐) 후 땅으로 가라앉는다
   // 주인공을 가리는 키 큰 나무는 반투명하게 (카메라는 남쪽 위에서 내려다본다)
-  private tall: { o: THREE.Object3D; x: number; z: number; h: number; fade: number; mats: THREE.Material[] | null }[] = [];
+  private tall: { o: THREE.Object3D; x: number; z: number; h: number; w?: number; box?: THREE.Box3; fade: number; mats: THREE.Material[] | null }[] = [];
+  private occRay = new THREE.Ray();
+  private cars: Car[] = [];
+  private cityOrb: THREE.Object3D | null = null;
   private fadeOccluders(g: Game, dt: number) {
     const p = g.player.pos, k = Math.min(1, dt * 7);
+    // 건물: 카메라 → 주인공(머리·가슴·발) 시선이 건물 상자를 지나면 흐리게
+    const eye = this.camera.position, hit = new THREE.Vector3();
+    const targets = [1.7, 1, 0.2].map((y) => new THREE.Vector3(p.x, y, p.z));
     for (const tr of this.tall) {
-      const dz = tr.z - p.z, dx = Math.abs(tr.x - p.x);
-      if (dx > 6 || dz < -3 || dz > 14) { if (tr.fade === 1) continue; }
-      const hide = dz > -1.2 && dz < tr.h / 1.25 + 1.2 && dx < 1.6 + tr.h * 0.18;
-      const want = hide ? 0.28 : 1;
+      const w = tr.w ?? 0, dz = tr.z - p.z, dx = Math.abs(tr.x - p.x);
+      if (dx > 6 + w || dz < -3 - w || dz > 14 + w) { if (tr.fade === 1) continue; }
+      // 건물(w>0)은 앞면 기준으로, 나무는 줄기 기준으로 카메라와 주인공 사이에 있는지 본다
+      const hide = tr.box
+        ? targets.some((tg) => { const d = tg.distanceTo(eye); this.occRay.set(eye, tg.clone().sub(eye).normalize()); return !!this.occRay.intersectBox(tr.box!, hit) && hit.distanceTo(eye) < d - 0.5; })
+        : dz > -1.2 && dz < tr.h / 1.25 + 1.2 && dx < 1.6 + tr.h * 0.18;
+      const want = hide ? (tr.box ? 0.16 : 0.28) : 1;
       if (Math.abs(tr.fade - want) < 0.005) continue;
       if (!tr.mats) {
         tr.mats = [];
@@ -676,7 +698,7 @@ export class Scene3D {
       }
       tr.fade += (want - tr.fade) * k;
       if (Math.abs(tr.fade - want) < 0.01) tr.fade = want;
-      for (const mt of tr.mats) { mt.transparent = tr.fade < 1; mt.opacity = tr.fade; mt.depthWrite = tr.fade >= 1; }
+      for (const mt of tr.mats) { mt.transparent = tr.fade < 1; mt.opacity = tr.fade; mt.depthWrite = tr.fade >= 1 || !!tr.box; }
     }
   }
 

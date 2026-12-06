@@ -34,7 +34,7 @@ export class Game {
   zone = '';
   shopStock: Item[] = [];
   market: Listing[] = [];
-  waypoints = new Set<string>(['town']);
+  waypoints = new Set<string>(['town', 'city']);
   portal: { field: Vec; town: Vec } | null = null; // 열려 있는 마을 포탈 (필드 쪽 위치)
   private pending: { t: number; kind: 'strike' | 'shot'; pos: Vec; s: SkillDef; fx: string }[] = [];
   private rageAmt = 0;

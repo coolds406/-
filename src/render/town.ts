@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { BUILDINGS, FOUNTAIN, NPCS, TOWNS, type Building, type NpcDef } from '../core/world';
+import { BUILDINGS, FOUNTAIN, MAPS, NPCS, TOWNS, type Building, type NpcDef } from '../core/world';
 import { cloneProp, piece } from './assets';
 import { GRIPS, makeHuman, type HumanLook, type Rig } from './models';
 
@@ -111,6 +111,7 @@ export function buildTown(scene: THREE.Scene) {
     }
   };
   for (const tw of TOWNS) {
+    if (Object.values(MAPS).find((m) => m.town === tw)?.modern) continue; // 도시는 울타리 없음
     const { minX, maxX, minZ, maxZ } = tw.rect;
     const edge = (side: 'n' | 's' | 'e' | 'w', a0: number, a1: number, line: (a: number) => [number, number]) => {
       const cuts = tw.gates.filter((g) => g.side === side).map((g) => [g.at - g.half, g.at + g.half]).sort((a, b) => a[0] - b[0]);

@@ -56,7 +56,7 @@ function renderCards() {
 }
 
 let ready = false;
-const COMMON = [...HUMAN_FILES, 'village', 'nature', 'crypt', 'mon_minion', 'mon_rogue', 'mon_mage', 'mon_warrior', 'wolf', 'w_blade', 'w_axe', 'w_staff', 'w_shield', 'w_bolt',
+const COMMON = [...HUMAN_FILES, 'village', 'nature', 'city', 'crypt', 'mon_minion', 'mon_rogue', 'mon_mage', 'mon_warrior', 'wolf', 'w_blade', 'w_axe', 'w_staff', 'w_shield', 'w_bolt',
   'tree_dead_large', 'tree_dead_medium', 'tree_pine_orange_large', 'tree_pine_orange_medium', 'tree_pine_yellow_medium', 'gravestone',
   'grave_A', 'grave_B', 'grave_A_destroyed', 'pillar', 'fence_pillar_broken', 'coffin', 'post_lantern',
   'skull', 'bone_A', 'bone_B', 'ribcage', 'candle_triple', 'gravemarker_A', 'gravemarker_B', 'fence_broken'];

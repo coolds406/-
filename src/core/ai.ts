@@ -59,6 +59,7 @@ export function autoInput(g: Game, dt: number): Input {
   if (!target) {
     // 레벨에 맞는 사냥터로 이동한 뒤 그 근처를 돌아다닌다 (길이 열렸고 충분히 강하면 고원으로)
     const M = mapOf(p.pos);
+    if (M.modern) { input.move = { x: 0, z: 0 }; return input; } // 도시에는 사냥터가 없다
     let goal: { x: number; z: number };
     if (M.id === 'vale' && p.level >= 12 && g.flags.has('passOpen')) { const ps = PASSES[0]; goal = { x: ps.rect.maxX, z: (ps.rect.minZ + ps.rect.maxZ) / 2 }; }
     else {

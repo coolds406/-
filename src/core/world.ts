@@ -9,16 +9,18 @@ import type { MonsterKind, Vec } from './types';
 // 화면 위쪽(북쪽)이 z 음수.
 
 export interface Rect { minX: number; maxX: number; minZ: number; maxZ: number }
-export type MapId = 'vale' | 'frost';
+export type MapId = 'vale' | 'frost' | 'city';
 export interface Gate { side: 'n' | 's' | 'e' | 'w'; at: number; half: number }
 export interface TownDef { id: string; name: string; rect: Rect; gates: Gate[]; spawn: Vec; portal: Vec; obstacle: Rect; plaza: Vec }
 export interface GameMap {
   id: MapId; name: string; bounds: Rect; town: TownDef; snow: boolean;
   pathX: (z: number) => number;       // 큰길 (북문에서 북쪽 끝까지)
   roads: Rect[];                      // 그 밖의 곧은 길
+  modern?: boolean;                   // 현대식 도시 (울타리·풀·숲 소품 없음)
 }
 
 const FX = 400; // 서리송곳 고원의 x 위치
+export const CX = -400; // 루멘 시티의 x 위치
 
 export const MAPS: Record<MapId, GameMap> = {
   vale: {
@@ -42,8 +44,54 @@ export const MAPS: Record<MapId, GameMap> = {
     pathX: (z) => FX + Math.sin(z * 0.06) * 10,
     roads: [{ minX: FX - 70, maxX: FX - 22, minZ: 66, maxZ: 70 }], // 서쪽 문 → 고갯길
   },
+  // 옛 왕국 시절의 기술이 남아 있는 현대식 도시. 웨이포인트로만 갈 수 있고, 도시 전체가 안전 지대
+  city: {
+    id: 'city', name: '루멘 시티', snow: false, modern: true,
+    bounds: { minX: CX - 56, maxX: CX + 56, minZ: -2, maxZ: 94 },
+    town: {
+      id: 'lumen', name: '루멘 시티', rect: { minX: CX - 55, maxX: CX + 55, minZ: -1, maxZ: 93 }, gates: [],
+      spawn: { x: CX, z: 32 }, portal: { x: CX + 7, z: 32 }, obstacle: { minX: CX - 2.6, maxX: CX + 2.6, minZ: 43.4, maxZ: 48.6 }, plaza: { x: CX, z: 46 },
+    },
+    pathX: () => CX,
+    roads: [],
+  },
 };
-export const mapOf = (p: Vec): GameMap => (p.x > 200 ? MAPS.frost : MAPS.vale);
+export const mapOf = (p: Vec): GameMap => (p.x > 200 ? MAPS.frost : p.x < -200 ? MAPS.city : MAPS.vale);
+
+// ───────── 루멘 시티 도로망 ─────────
+// 남북 대로 3개 × 동서 거리 3개 (폭 7m). 사이사이가 건물 블록, 가운데 교차로는 광장
+export const CITY = {
+  avenues: [CX - 27, CX, CX + 27], streets: [20, 46, 72], half: 3.5, plazaR: 10,
+  blocksX: [[CX - 54, CX - 30.5], [CX - 23.5, CX - 3.5], [CX + 3.5, CX + 23.5], [CX + 30.5, CX + 54]] as [number, number][],
+  blocksZ: [[0, 16.5], [23.5, 42.5], [49.5, 68.5], [75.5, 92]] as [number, number][],
+};
+export const onCityRoad = (p: Vec, m = 0) => CITY.avenues.some((x) => Math.abs(p.x - x) < CITY.half + m) || CITY.streets.some((z) => Math.abs(p.z - z) < CITY.half + m);
+// 건물 자리: 블록마다 2×2 (광장에 붙은 네 블록은 광장 쪽 한 칸을 공원으로 비운다)
+export interface CityBuilding { x: number; z: number; model: string; rot: number; s: number; shop?: string }
+export const CITY_BUILDINGS: CityBuilding[] = (() => {
+  const out: CityBuilding[] = [], S = 4.6, models = ['building_A', 'building_B', 'building_C', 'building_D', 'building_E', 'building_F', 'building_G', 'building_H'];
+  let k = 0;
+  CITY.blocksX.forEach(([x0, x1], bi) => CITY.blocksZ.forEach(([z0, z1], bj) => {
+    for (const fx of [0.27, 0.73]) for (const fz of [0.27, 0.73]) {
+      const x = x0 + (x1 - x0) * fx, z = z0 + (z1 - z0) * fz;
+      if (Math.hypot(x - CX, z - 46) < 19) continue; // 광장 둘레 공원
+      // 가장 가까운 길을 바라보게
+      const toAve = Math.min(...CITY.avenues.map((a) => Math.abs(a - x))), toSt = Math.min(...CITY.streets.map((t) => Math.abs(t - z)));
+      const rot = toAve < toSt ? (CITY.avenues.some((a) => a > x && a - x === toAve) ? Math.PI / 2 : -Math.PI / 2) : (CITY.streets.some((t) => t > z && t - z === toSt) ? 0 : Math.PI);
+      const tall = Math.abs(x - CX) < 30 && z > 40 ? 4 : 0; // 도심일수록 높은 건물
+      out.push({ x, z, model: models[(k * 5 + bi * 3 + bj + tall) % 8], rot, s: S });
+      k++;
+    }
+  }));
+  return out;
+})();
+export const CITY_SHOPS: { id: string; label: string; pos: Vec; sign: Vec; color: string }[] = [
+  { id: 'cpotion', label: '24시 약국', pos: { x: CX - 7, z: 52 }, sign: { x: CX - 13, z: 55 }, color: '#7affb0' },
+  { id: 'cweapon', label: '장비 매장', pos: { x: CX + 7, z: 52 }, sign: { x: CX + 13, z: 55 }, color: '#7ad8ff' },
+  { id: 'csmith', label: '강화 공방', pos: { x: CX + 7, z: 40 }, sign: { x: CX + 13, z: 37 }, color: '#ffb07a' },
+  { id: 'cexchange', label: '거래소', pos: { x: CX - 7, z: 40 }, sign: { x: CX - 13, z: 37 }, color: '#d8a8ff' },
+  { id: 'cinn', label: '루멘 호텔', pos: { x: CX + 4.5, z: 60 }, sign: { x: CX + 4.5, z: 64 }, color: '#ffe08a' },
+];
 export const TOWNS = Object.values(MAPS).map((m) => m.town);
 
 // 예전 코드와의 호환용 (잿불 골짜기 기준)
@@ -73,6 +121,7 @@ export const ZONES: Zone[] = [
   { id: 'forest', name: '속삭이는 숲', map: 'vale', minZ: -22, maxZ: 999, lv: [1, 4], mobs: [['wolf', 5], ['bandit', 2, 'banditsGone'], ['banditArcher', 1, 'banditsGone']] },
   { id: 'grave', name: '잿빛 묘지', map: 'vale', minZ: -72, maxZ: -22, lv: [5, 9], mobs: SKEL },
   { id: 'crypt', name: '수호자의 무덤', map: 'vale', minZ: -999, maxZ: -72, lv: [11, 12], mobs: SKEL },
+  { id: 'lumen', name: '루멘 시티', map: 'city', minZ: 0, maxZ: 0, rect: MAPS.city.town.rect, lv: [0, 0], safe: true, mobs: [] },
   { id: 'hold', name: '은빛서리 요새', map: 'frost', minZ: 0, maxZ: 0, rect: MAPS.frost.town.rect, lv: [0, 0], safe: true, mobs: [] },
   { id: 'lake', name: '얼어붙은 호수', map: 'frost', minZ: 0, maxZ: 0, rect: LAKE, lv: [15, 17], mobs: [['wraith', 3], ['frostWolf', 2]] },
   { id: 'pass', name: '서리 고갯길', map: 'frost', minZ: 50, maxZ: 999, lv: [10, 12], mobs: [['frostWolf', 4], ['raider', 2]] },
@@ -162,6 +211,7 @@ export const WAYPOINTS: Waypoint[] = [
   { id: 'hold', name: '은빛서리 요새', pos: { x: FX - 8, z: 62 }, map: 'frost' },
   { id: 'frostwood', name: '얼어붙은 숲', pos: { x: fx(10) + 5, z: 10 }, map: 'frost' },
   { id: 'ruins', name: '서리 폐허', pos: { x: fx(-50) + 5, z: -50 }, map: 'frost' },
+  { id: 'city', name: '루멘 시티', pos: { x: CX - 7, z: 32 }, map: 'city' },
 ];
 export const nearWaypoint = (p: Vec, r: number) => WAYPOINTS.some((w) => Math.hypot(w.pos.x - p.x, w.pos.z - p.z) < r);
 
@@ -254,6 +304,19 @@ export const NPCS: NpcDef[] = [
   { id: 'ivar', name: '이바르', title: '병참관', shop: 'weapon', ...npcAt('fweapon'),
     look: { base: 'm', outfit: 'ranger', hair: 'buzzed', beard: true, tint: 0x8a96a8, idle: 'Idle_FoldArms_Loop' },
     lines: ['요새 무기고의 물건이다. 골짜기 것보다 단단하지.'] },
+  // 루멘 시티
+  ...([['nova', '노바', '약사', 'potion', 'cpotion', 'f', 'peasant', 'long', 0x7ad8b0, 'Idle_Lantern_Loop', ['어서 오세요, 24시 약국이에요. 물약은 늘 넉넉해요.']],
+    ['rex', '렉스', '장비 판매원', 'weapon', 'cweapon', 'm', 'ranger', 'buzzed', 0x5a7aa8, 'Idle_FoldArms_Loop', ['이 도시 장비는 공장에서 찍어 내서 품질이 고르지.']],
+    ['juno', '주노', '공방장', 'smith', 'csmith', 'm', 'peasant', 'simpleparted', 0x8a8a96, 'Fixing_Kneeling', ['기계 망치로 두드리면 강화도 정확하지. 그래도 운은 운이야.']],
+    ['lia', '리아', '거래소 직원', 'exchange', 'cexchange', 'f', 'ranger', 'buns', 0xb08ad8, 'Idle_Talking_Loop', ['전 세계 모험가들의 물건이 여기로 모여요.']],
+    ['max', '맥스', '호텔 지배인', 'inn', 'cinn', 'm', 'ranger', 'simpleparted', 0xd8c08a, 'Idle_Talking_Loop', ['루멘 호텔에 오신 걸 환영합니다. 푹 쉬고 가세요.']],
+  ] as const).map(([id, name, title, shop, at, base, outfit, hair, tint, idle, lines]): NpcDef => {
+    const sp = CITY_SHOPS.find((c) => c.id === at)!;
+    return { id, name, title, shop, pos: sp.pos, facing: faceTo(sp.pos, { x: CX, z: 46 }), look: { base, outfit, hair, tint, idle }, lines: [...lines] };
+  }),
+  { id: 'iris', name: '아이리스', title: '도시 안내원', shop: 'talk', pos: { x: CX - 4, z: 36 }, facing: 0.4,
+    look: { base: 'f', outfit: 'ranger', hood: false, hair: 'long', tint: 0x6a9ad8, idle: 'Idle_Talking_Loop' },
+    lines: ['루멘 시티에 오신 걸 환영해요. 옛 왕국의 기술로 세운 도시예요.', '웨이포인트로 언제든 골짜기와 고원으로 돌아갈 수 있어요.', '도시 안에는 몬스터가 들어오지 못해요. 마음 놓고 쉬세요.'] },
   { id: 'sera2', name: '세라', title: '왕녀', shop: 'talk', pos: { x: FX + 6, z: 72 }, facing: -2.2, show: 'sealSera',
     look: { base: 'f', outfit: 'ranger', hood: false, hair: 'long', tint: 0x8a6ab0, idle: 'Idle_Talking_Loop' },
     lines: ['인장을 믿고 맡겨 줘서 고마워. 이제 내 이야기를 할 차례야.'] },
@@ -371,6 +434,7 @@ export const CAMPFIRES: Vec[] = [{ x: -42, z: 11 }, { x: 49, z: 7 }, { x: FX, z:
 // 충돌용 사각형: 건물 + 울타리 (문만 열려 있음) + 광장 장식
 export function makeWalls(): Rect[] {
   const rects: Rect[] = BUILDINGS.map((b) => ({ minX: b.x - b.w - 0.3, maxX: b.x + b.w + 0.3, minZ: b.z - b.d - 0.3, maxZ: b.z + b.d + 0.3 }));
+  for (const b of CITY_BUILDINGS) { const h = b.s * 0.82; rects.push({ minX: b.x - h, maxX: b.x + h, minZ: b.z - h, maxZ: b.z + h }); }
   const t = 0.4;
   for (const tw of TOWNS) {
     const R = tw.rect;
@@ -425,6 +489,7 @@ export function makeDecor(seed = 21) {
   const forest = ['nature:mushroom_redGroup', 'nature:mushroom_tanGroup', 'nature:plant_bushDetailed', 'nature:plant_bushDetailed', 'nature:stone_tallB', 'nature:log', 'nature:stump_old'];
   const frost = ['nature:stone_tallB', 'nature:plant_bushDetailed', 'nature:log', 'nature:stump_old', 'skull', 'bone_A'];
   for (const m of Object.values(MAPS)) {
+    if (m.modern) continue;
     const b = m.bounds;
     for (let i = 0; i < 380; i++) {
       const pos = { x: b.minX + 1 + rnd() * (b.maxX - b.minX - 2), z: b.minZ + 4 + rnd() * (m.town.rect.minZ - 2 - b.minZ - 4) };
