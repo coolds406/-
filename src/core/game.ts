@@ -252,9 +252,18 @@ export class Game {
   nearAbyssGate() { return ABYSS_GATES.some((g) => dist(g, this.player.pos) < 2.4); }
   // 들어갈 수 있는 층: 1층, 그리고 5층 단위로 가장 깊이 간 곳까지
   abyssFloors() { const out = [1]; for (let d = 5; d <= this.abyssBest; d += 5) out.push(d); return out; }
-  enterAbyss(depth: number) {
+  // 온라인 준비: 던전 시드는 '네트워크 세션'이 정해 준다 (혼자 할 때는 LocalTransport가 무작위로)
+  net: { enterAbyss(depth: number): void } | null = null;
+  private pendingFloor = -1;
+  goAbyss(depth: number) {
+    if (this.pendingFloor === depth) return;
+    this.pendingFloor = depth;
+    if (this.net) this.net.enterAbyss(depth); else this.enterAbyss(depth);
+  }
+  enterAbyss(depth: number, seed = (Math.random() * 1e9) | 0) {
+    this.pendingFloor = -1;
     if (!this.inAbyss) this.abyssHome = { ...mapOf(this.player.pos).town.portal };
-    const f = generateFloor(depth, (Math.random() * 1e9) | 0);
+    const f = generateFloor(depth, seed);
     setFloor(f);
     this.floorKilled.clear();
     this.portal = null;
@@ -283,7 +292,7 @@ export class Game {
         if (this.passMsgT <= 0) { this.passMsgT = 3; this.events.push({ type: 'toast', text: '감시자를 쓰러뜨려야 내려갈 수 있습니다.' }); }
         return;
       }
-      this.enterAbyss(f.depth + 1);
+      this.goAbyss(f.depth + 1);
     }
   }
 

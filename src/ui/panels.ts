@@ -466,7 +466,7 @@ export class AbyssWindow {
       const b = (e.target as HTMLElement).closest('button'), g = this.game();
       if (!b?.dataset.floor || !g) return;
       this.close();
-      g.enterAbyss(Number(b.dataset.floor));
+      g.goAbyss(Number(b.dataset.floor));
     });
   }
   get open() { return !$('abyssWin').hidden; }

@@ -13,6 +13,7 @@ import { DialogWindow, Inventory, QuestLog, SkillWindow, WaypointWindow, AbyssWi
 import * as world from './core/world';
 import type { ClassDef } from './core/types';
 import { sound } from './audio/sound';
+import { NetSession } from './net/session';
 import { playEvent, updateAmbience } from './audio/events';
 
 const $ = (id: string) => document.getElementById(id)!;
@@ -71,6 +72,8 @@ function setLoading(text: string | null, frac = 0) {
 async function start(cls: ClassDef) {
   if (!ready) return;
   const g = new Game(cls, loadSave(cls.id));
+  const net = new NetSession(g); // 지금은 혼자 하기 (LocalTransport). 서버가 생기면 WebSocketTransport로 바꾼다
+  g.net = net;
   if (!propsAdded) {
     setLoading('마을을 짓는 중…', 0.9);
     await new Promise((r) => setTimeout(r, 30));
@@ -78,7 +81,7 @@ async function start(cls: ClassDef) {
     setLoading(null);
   }
   game = g;
-  if (import.meta.env.DEV) Object.assign(window, { __game: g, __scene: scene, __world: world }); // 테스트용
+  if (import.meta.env.DEV) Object.assign(window, { __net: net, __game: g, __scene: scene, __world: world }); // 테스트용
   scene.setHero(game);
   hud.setup(game);
   $('select').hidden = true;
