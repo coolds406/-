@@ -4,6 +4,7 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Game } from '../core/game';
 import type { Drop, GameEvent, Vec } from '../core/types';
 import { RARITY_COLOR } from '../core/loot';
@@ -147,6 +148,7 @@ export class Scene3D {
 
     this.buildGround();
     this.ash = this.buildAsh();
+    this.flies = this.buildFlies();
     this.vfx = new Vfx(this.scene);
     this.buildAuras();
     addEventListener('resize', () => this.resize());
@@ -238,9 +240,17 @@ export class Scene3D {
       const ex = Math.max(minX - x, x - maxX, minZ - z, z - maxZ, 0);
       pos.setY(i, ex > 1 ? Math.min(snow ? 9 : 6, ex * 0.5) + rnd() * 1.2 : 0);
     }
-    geo.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(cols.map((v) => Math.min(1, v * 1.14)), 3));
+    // 땅 표면의 작은 굴곡 (평평한 판 느낌 줄이기)
+    for (let i = 0; i < pos.count; i++) if (pos.getY(i) === 0) {
+      const x = pos.getX(i), z = pos.getZ(i);
+      if (onPath({ x, z }, 3) || inRect({ x, z }, T, 1)) continue;
+      pos.setY(i, (Math.sin(x * 0.7 + z * 0.3) * Math.cos(z * 0.55 - x * 0.2) + 1) * 0.07);
+    }
     geo.computeVertexNormals();
-    const ground = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: snow ? 0.8 : 1, flatShading: true }));
+    const detail = groundDetail(snow);
+    detail.repeat.set(w / 5, d / 5);
+    const ground = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, map: detail, roughness: snow ? 0.8 : 1 }));
     ground.receiveShadow = true;
     this.scene.add(ground);
 
@@ -267,6 +277,39 @@ export class Scene3D {
     }
     tuft.receiveShadow = true;
     this.scene.add(tuft);
+
+    // 들꽃 (숲 풀밭) · 자갈 (길가·묘지·고원)
+    const flowerGeo = new THREE.IcosahedronGeometry(0.09, 0); flowerGeo.translate(0, 0.32, 0);
+    const stemGeo = new THREE.CylinderGeometry(0.012, 0.012, 0.32, 3); stemGeo.translate(0, 0.16, 0);
+    const flowerN = snow ? 0 : 1600;
+    const flowers = new THREE.InstancedMesh(mergeGeos(flowerGeo, stemGeo), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.8, vertexColors: true }), Math.max(1, flowerN));
+    const pebbles = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(0.16, 0), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95, flatShading: true }), 1400);
+    const FLOWER = [0xe8d050, 0xd86a8a, 0xb8a8ff, 0xf0f0e0, 0xff9a4a];
+    let fk = 0, pk = 0;
+    for (let guard = 0; guard < 20000 && (fk < flowerN || pk < 1400); guard++) {
+      const x = minX + rnd() * (maxX - minX), z = minZ + rnd() * (maxZ - minZ);
+      const near = onPath({ x, z }, 4.2), inT = inRect({ x, z }, T, 1);
+      if (inT && !near) continue;
+      if (pk < 1400 && (near || z < gz || snow) && rnd() < 0.6) {
+        q.setFromEuler(new THREE.Euler(rnd() * 3, rnd() * 3, rnd() * 3)); const k2 = 0.3 + rnd() * 0.8;
+        pebbles.setMatrixAt(pk, m.compose(p.set(x, 0.03, z), q, sc.set(k2, k2 * 0.6, k2)));
+        pebbles.setColorAt(pk++, c.setHSL(snow ? 0.6 : 0.08, 0.08, snow ? 0.3 + rnd() * 0.15 : 0.16 + rnd() * 0.12));
+        continue;
+      }
+      if (fk < flowerN && !near && z > gz + 4 && !inT) {
+        // 꽃은 무리 지어 핀다
+        const col = FLOWER[Math.floor(Math.abs(Math.sin(Math.floor(x / 9) * 12.9 + Math.floor(z / 9) * 78.2)) * FLOWER.length)];
+        for (let j = 0; j < 4 && fk < flowerN; j++) {
+          q.setFromEuler(new THREE.Euler(0, rnd() * 6, (rnd() - 0.5) * 0.4)); const k2 = 0.7 + rnd() * 0.6;
+          flowers.setMatrixAt(fk, m.compose(p.set(x + (rnd() - 0.5) * 1.4, 0, z + (rnd() - 0.5) * 1.4), q, sc.set(k2, k2, k2)));
+          flowers.setColorAt(fk++, c.setHex(col).multiplyScalar(0.8 + rnd() * 0.3));
+        }
+      }
+    }
+    flowers.count = fk; pebbles.count = pk;
+    pebbles.receiveShadow = true;
+    if (fk) this.scene.add(flowers);
+    this.scene.add(pebbles);
   }
 
   addProps(props: Game['props']) {
@@ -550,6 +593,7 @@ export class Scene3D {
     const buf = this.renderer.getDrawingBufferSize(new THREE.Vector2());
     this.vfx.update(dt, buf.y / (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2)), this.camera.quaternion);
     this.cullRigs();
+    this.updateFlies(g, t);
     this.fadeOccluders(g, dt);
     this.adapt();
     this.bloom.enabled = this.useBloom;
@@ -671,6 +715,7 @@ export class Scene3D {
   private tall: { o: THREE.Object3D; x: number; z: number; h: number; w?: number; box?: THREE.Box3; fade: number; mats: THREE.Material[] | null }[] = [];
   private occRay = new THREE.Ray();
   private cars: Car[] = [];
+  private flies!: THREE.Points;
   private cityOrb: THREE.Object3D | null = null;
   private fadeOccluders(g: Game, dt: number) {
     const p = g.player.pos, k = Math.min(1, dt * 7);
@@ -700,6 +745,35 @@ export class Scene3D {
       if (Math.abs(tr.fade - want) < 0.01) tr.fade = want;
       for (const mt of tr.mats) { mt.transparent = tr.fade < 1; mt.opacity = tr.fade; mt.depthWrite = tr.fade >= 1 || !!tr.box; }
     }
+  }
+
+  // 반딧불(숲) · 도깨비불(묘지): 주인공 주변을 떠다니는 빛
+  private buildFlies() {
+    const n = 70, a = new Float32Array(n * 3), rnd = seeded(8);
+    for (let i = 0; i < n; i++) { a[i * 3] = (rnd() - 0.5) * 44; a[i * 3 + 1] = 0.4 + rnd() * 2.6; a[i * 3 + 2] = (rnd() - 0.5) * 34; }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(a, 3));
+    g.userData.base = a.slice();
+    const pts = new THREE.Points(g, new THREE.PointsMaterial({ map: TEX.glow, size: 0.45, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, color: 0xc8ff6a }));
+    pts.frustumCulled = false;
+    this.scene.add(pts);
+    return pts;
+  }
+  private updateFlies(g: Game, t: number) {
+    const z = zoneAt(g.player.pos).id, kind = z === 'forest' || z === 'camp' ? 1 : z === 'grave' || z === 'crypt' || z === 'ruins' ? 2 : 0;
+    this.flies.visible = kind > 0;
+    if (!kind) return;
+    const mt = this.flies.material as THREE.PointsMaterial;
+    mt.color.setHex(kind === 1 ? 0xd8ff6a : 0x7ac8ff); mt.size = kind === 1 ? 0.42 : 0.6;
+    const pos = this.flies.geometry.attributes.position as THREE.BufferAttribute, base = this.flies.geometry.userData.base as Float32Array;
+    // 주인공 둘레 44×34m 안에서 감싸 돌기 (가장자리를 넘으면 반대편에 나타남)
+    const cx = this.camTarget.x, cz = this.camTarget.z, wrap = (v: number, c: number, span: number) => c + ((((v - c) % span) + span * 1.5) % span) - span / 2;
+    for (let i = 0; i < pos.count; i++) {
+      const ph = i * 1.7;
+      pos.setXYZ(i, wrap(base[i * 3] + Math.sin(t * 0.4 + ph) * 1.6, cx, 44), base[i * 3 + 1] + Math.sin(t * 0.9 + ph * 2) * 0.5, wrap(base[i * 3 + 2] + Math.cos(t * 0.33 + ph) * 1.6, cz, 34));
+    }
+    pos.needsUpdate = true;
+    // 깜빡임은 전체 투명도로
+    mt.opacity = 0.55 + Math.sin(t * 2.3) * 0.25;
   }
 
   // 뼈대 있는 모델은 자동 화면 밖 제외가 안 되므로 직접 숨긴다 (그림자 계산도 함께 줄어든다)
@@ -939,4 +1013,44 @@ function disposeAll(root: THREE.Object3D) {
     m.geometry.dispose();
     (Array.isArray(m.material) ? m.material : [m.material]).forEach((mt) => mt.dispose());
   });
+}
+
+// 꽃 머리 + 줄기를 한 도형으로 (머리는 흰색, 줄기는 초록 정점색 — 인스턴스 색이 곱해진다)
+function mergeGeos(head: THREE.BufferGeometry, stem: THREE.BufferGeometry) {
+  const paint = (g: THREE.BufferGeometry, col: THREE.Color) => {
+    const n = g.attributes.position.count, a = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) { a[i * 3] = col.r; a[i * 3 + 1] = col.g; a[i * 3 + 2] = col.b; }
+    g.setAttribute('color', new THREE.BufferAttribute(a, 3));
+    return g.index ? g.toNonIndexed() : g;
+  };
+  const h = paint(head, new THREE.Color(1, 1, 1)), st = paint(stem, new THREE.Color(0.35, 0.6, 0.25));
+  for (const g of [h, st]) g.deleteAttribute('uv');
+  return mergeGeometries([h, st])!;
+}
+
+// 바닥 세부 질감: 풀잎·흙알갱이·작은 돌 점무늬 (5m마다 반복, 정점색에 곱해진다)
+function groundDetail(snow: boolean) {
+  const S = 256, cv = document.createElement('canvas');
+  cv.width = cv.height = S;
+  const x = cv.getContext('2d')!, rnd = seeded(snow ? 91 : 19);
+  x.fillStyle = 'rgb(224,224,224)'; x.fillRect(0, 0, S, S);
+  // 큰 얼룩
+  for (let i = 0; i < 40; i++) {
+    const r = 20 + rnd() * 50, g = x.createRadialGradient(0, 0, 0, 0, 0, r), v = 200 + rnd() * 50;
+    g.addColorStop(0, `rgba(${v},${v},${v},0.35)`); g.addColorStop(1, `rgba(${v},${v},${v},0)`);
+    for (const [ox, oy] of [[0, 0], [S, 0], [0, S], [S, S]]) { x.save(); x.translate(rnd() * S + ox - (ox ? S : 0), rnd() * S + oy - (oy ? S : 0)); x.fillStyle = g; x.fillRect(-r, -r, r * 2, r * 2); x.restore(); }
+  }
+  // 풀잎 / 눈 결정 줄무늬
+  for (let i = 0; i < (snow ? 900 : 2600); i++) {
+    const px = rnd() * S, py = rnd() * S, v = snow ? 235 + rnd() * 20 : 150 + rnd() * 105, len = snow ? 1 + rnd() * 2 : 2 + rnd() * 5, a = rnd() * Math.PI;
+    x.strokeStyle = `rgba(${v},${v},${v},${0.5 + rnd() * 0.5})`; x.lineWidth = snow ? 1 : 1 + rnd();
+    x.beginPath(); x.moveTo(px, py); x.lineTo(px + Math.cos(a) * len, py + Math.sin(a) * len); x.stroke();
+  }
+  // 흙알갱이
+  for (let i = 0; i < 1400; i++) { const v = 120 + rnd() * 120; x.fillStyle = `rgb(${v},${v},${v})`; x.fillRect(rnd() * S, rnd() * S, 1 + rnd() * 2, 1 + rnd() * 2); }
+  const t = new THREE.CanvasTexture(cv);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.colorSpace = THREE.NoColorSpace; // 곱하기용 밝기 값 (색 공간 변환 없이)
+  t.anisotropy = 4;
+  return t;
 }
