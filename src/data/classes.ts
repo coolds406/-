@@ -2,7 +2,7 @@ import type { ClassDef, SkillDef } from '../core/types';
 import { BRANCHES } from './branches';
 
 // 직업 데이터. 밸런스 조정은 이 파일의 숫자만 바꾸면 된다.
-// 스킬 배우는 레벨: 액티브 1·3·5·7·10·13·18, 패시브 2·4·8·12
+// 스킬 배우는 레벨: 액티브 1·3·5·7·10·13·18·22·26·30, 패시브 2·4·8·12·24·28 (전직 스킬은 branches.ts)
 const A = (o: Omit<SkillDef, 'icon'>): SkillDef => ({ type: 'active', ...o, icon: o.id });
 const P = (id: string, name: string, req: number, desc: string, passive: SkillDef['passive']): SkillDef =>
   ({ id, name, icon: id, type: 'passive', req, kind: 'buff', cd: 0, mp: 0, range: 0, power: 0, color: 0x9fb4d0, desc, role: 'buff', passive });
@@ -25,12 +25,17 @@ export const CLASSES: ClassDef[] = [
       A({ id: 'w5', req: 10, name: '대지 가르기', kind: 'leap', cd: 9, mp: 22, range: 9, radius: 4, power: 3.2, color: 0xff6a2a, desc: '적에게 뛰어올라 땅을 내리찍어 주변을 박살낸다', role: 'aoe' }),
       A({ id: 'w6', req: 13, name: '전쟁 함성', kind: 'buff', buff: 'rage', cd: 20, mp: 18, range: 0, radius: 6, power: 0.35, duration: 8, color: 0xff3a2a, desc: '8초간 공격력 35% 증가', role: 'buff' }),
       A({ id: 'w7', req: 18, name: '분노의 회오리', kind: 'whirl', cd: 12, mp: 30, range: 0, radius: 3.4, power: 1.1, hits: 8, duration: 2.4, color: 0xffa040, desc: '칼날 폭풍이 되어 회전하며 이동, 주변을 8번 벤다', role: 'aoe' }),
+      A({ id: 'w8', req: 22, name: '대지진', kind: 'nova', cd: 11, mp: 34, range: 0, radius: 7, power: 3.6, slow: 2, shockFx: true, color: 0xff7a3a, desc: '땅을 내리찍어 넓은 범위를 뒤흔들고 적을 둔화시킨다', role: 'aoe' }),
+      A({ id: 'w9', req: 26, name: '도끼 투척', kind: 'projectile', cd: 5, mp: 20, range: 13, power: 2.4, count: 3, spread: 0.5, pierce: true, color: 0xffc080, desc: '관통하는 도끼 세 자루를 부채꼴로 던진다', role: 'aoe' }),
+      A({ id: 'w10', req: 30, name: '천둥 강타', kind: 'rain', cd: 14, mp: 40, range: 11, radius: 4.5, power: 2.2, hits: 6, bolt: true, color: 0xbad8ff, desc: '무기를 치켜들어 대상 지점에 벼락을 여섯 번 내리친다', role: 'aoe' }),
     ],
     passives: [
       P('wp1', '강인한 육체', 2, '최대 체력 +6% / 단계', { hpPct: 0.06 }),
       P('wp2', '무기 숙련', 4, '공격력 +4% / 단계', { atkPct: 0.04 }),
       P('wp3', '철갑 피부', 8, '방어력 +8% / 단계', { defPct: 0.08 }),
       P('wp4', '피의 갈망', 12, '준 피해의 1.5%를 체력으로 흡수 / 단계', { leech: 0.015 }),
+      P('wp5', '불굴', 24, '초당 체력 회복 +0.2% / 단계', { hpRegen: 0.002 }),
+      P('wp6', '전장의 리듬', 28, '재사용 대기시간 -2% / 단계', { cdr: 0.02 }),
     ],
     desc: '높은 체력과 방어력으로 적을 끌어안고 근접에서 큰 피해를 준다.',
   },
@@ -48,12 +53,17 @@ export const CLASSES: ClassDef[] = [
       A({ id: 'r5', req: 10, name: '단검 폭풍', kind: 'projectile', cd: 6, mp: 18, range: 9, power: 1.2, count: 12, spread: Math.PI * 2, pierce: true, color: 0xe0d0ff, desc: '사방으로 단검 12자루를 던진다', role: 'aoe' }),
       A({ id: 'r6', req: 13, name: '연막탄', kind: 'nova', cd: 12, mp: 16, range: 0, radius: 4.5, power: 1.0, slow: 4, color: 0x8a8aa0, desc: '연막을 터뜨려 주변 적을 4초간 둔화', role: 'survival' }),
       A({ id: 'r7', req: 18, name: '죽음의 표식', kind: 'rain', cd: 14, mp: 30, range: 10, radius: 3.5, power: 1.3, hits: 6, color: 0xc040ff, desc: '대상 지점에 그림자 칼날이 6번 쏟아진다', role: 'aoe' }),
+      A({ id: 'r8', req: 22, name: '독안개', kind: 'field', cd: 13, mp: 30, range: 0, radius: 4.5, duration: 6, power: 0.55, field: { every: 0.5, style: 'poison' }, slow: 1.5, color: 0x8aff5a, desc: '발밑에 6초간 독안개를 퍼뜨린다', role: 'aoe' }),
+      A({ id: 'r9', req: 26, name: '그림자 연격', kind: 'chain', cd: 6, mp: 24, range: 10, power: 1.9, count: 7, color: 0xb060ff, desc: '그림자 칼날이 적 사이를 일곱 번 넘나든다', role: 'aoe' }),
+      A({ id: 'r10', req: 30, name: '암살', kind: 'leap', cd: 10, mp: 32, range: 10, power: 6, sureCrit: true, color: 0xd040ff, desc: '적의 등 뒤로 파고들어 반드시 치명타인 일격을 꽂는다', role: 'attack' }),
     ],
     passives: [
       P('rp1', '급소 파악', 2, '치명타 확률 +1.5% / 단계', { crit: 0.015 }),
       P('rp2', '날렵함', 4, '이동 속도 +3% / 단계', { speedPct: 0.03 }),
       P('rp3', '치명 강화', 8, '치명타 피해 +8% / 단계', { critDmg: 0.08 }),
       P('rp4', '그림자 걸음', 12, '공격 회피 +2% / 단계', { dodge: 0.02 }),
+      P('rp5', '독 숙련', 24, '공격력 +3% / 단계', { atkPct: 0.03 }),
+      P('rp6', '그림자 순환', 28, '재사용 대기시간 -2% / 단계', { cdr: 0.02 }),
     ],
     desc: '빠른 몸놀림과 높은 치명타. 은신으로 위기를 벗어나고 급소를 노린다.',
   },
@@ -71,12 +81,17 @@ export const CLASSES: ClassDef[] = [
       A({ id: 'a5', req: 10, name: '폭발 화살', kind: 'projectile', cd: 5, mp: 18, range: 14, radius: 3.2, power: 2.4, color: 0xff7030, desc: '맞으면 폭발하는 화살', role: 'aoe' }),
       A({ id: 'a6', req: 13, name: '얼음 화살', kind: 'projectile', cd: 6, mp: 16, range: 14, radius: 2.6, power: 1.8, slow: 3, count: 3, spread: 0.3, color: 0x8fe0ff, desc: '얼음 화살 3발, 맞은 주변 적을 3초간 얼린다', role: 'aoe' }),
       A({ id: 'a7', req: 18, name: '연속 사격', kind: 'volley', cd: 10, mp: 28, range: 14, power: 1.1, count: 10, color: 0xfff0a0, desc: '주변 적들에게 화살 10발을 연달아 쏜다', role: 'aoe' }),
+      A({ id: 'a8', req: 22, name: '덫 설치', kind: 'field', cd: 12, mp: 24, range: 0, radius: 3.5, duration: 8, power: 0.9, field: { every: 0.6, style: 'trap' }, slow: 2, color: 0xd8c080, desc: '발밑에 8초간 쇠덫 지대를 깔아 들어온 적을 묶고 벤다', role: 'survival' }),
+      A({ id: 'a9', req: 26, name: '번개 화살', kind: 'chain', cd: 5, mp: 22, range: 14, power: 2.0, count: 6, color: 0xa8e8ff, desc: '번개를 머금은 화살이 적 사이를 여섯 번 튄다', role: 'aoe' }),
+      A({ id: 'a10', req: 30, name: '하늘을 덮는 화살', kind: 'rain', cd: 13, mp: 38, range: 13, radius: 6, power: 1.25, hits: 10, color: 0xfff0a0, desc: '넓은 지역에 화살비를 열 번 쏟아붓는다', role: 'aoe' }),
     ],
     passives: [
       P('ap1', '매의 눈', 2, '치명타 확률 +1.5% / 단계', { crit: 0.015 }),
       P('ap2', '궁술 숙련', 4, '공격력 +4% / 단계', { atkPct: 0.04 }),
       P('ap3', '바람 걸음', 8, '이동 속도 +3% / 단계', { speedPct: 0.03 }),
       P('ap4', '급소 사격', 12, '치명타 피해 +8% / 단계', { critDmg: 0.08 }),
+      P('ap5', '사냥꾼의 직감', 24, '회피 +2% / 단계', { dodge: 0.02 }),
+      P('ap6', '속사', 28, '재사용 대기시간 -2% / 단계', { cdr: 0.02 }),
     ],
     desc: '긴 사거리와 관통 사격. 적을 끌고 다니며 거리를 지키는 것이 핵심.',
   },
@@ -94,12 +109,17 @@ export const CLASSES: ClassDef[] = [
       A({ id: 'm5', req: 10, name: '서리 고리', kind: 'nova', cd: 8, mp: 22, range: 0, radius: 5, power: 1.6, slow: 3.5, color: 0x8fdcff, desc: '얼음 폭발로 주변 적에게 피해를 주고 얼린다', role: 'aoe' }),
       A({ id: 'm6', req: 13, name: '마나 보호막', kind: 'buff', buff: 'barrier', cd: 18, mp: 30, range: 0, power: 0.5, duration: 10, color: 0x6ab0ff, desc: '최대 체력 50%만큼 피해를 흡수하는 보호막 (10초)', role: 'survival' }),
       A({ id: 'm7', req: 18, name: '유성 낙하', kind: 'meteor', cd: 12, mp: 40, range: 12, radius: 5, power: 5, delay: 1, color: 0xff5a1a, desc: '하늘에서 거대한 유성을 떨어뜨린다', role: 'aoe' }),
+      A({ id: 'm8', req: 22, name: '불바다', kind: 'field', cd: 12, mp: 36, range: 0, radius: 5, duration: 6, power: 0.7, field: { every: 0.5, style: 'fire' }, color: 0xff6a1a, desc: '주변을 6초간 불바다로 만든다', role: 'aoe' }),
+      A({ id: 'm9', req: 26, name: '서리 폭풍', kind: 'rain', cd: 11, mp: 34, range: 12, radius: 5, power: 1.15, hits: 8, slow: 2, color: 0x9fe0ff, desc: '대상 지점에 얼음 덩어리가 여덟 번 쏟아지고 적을 얼린다', role: 'aoe' }),
+      A({ id: 'm10', req: 30, name: '암흑 구체', kind: 'projectile', cd: 7, mp: 40, range: 13, radius: 4.5, power: 4.6, pierce: true, color: 0xa04aff, desc: '꿰뚫고 날아가며 닿는 곳마다 폭발하는 암흑 구체', role: 'aoe' }),
     ],
     passives: [
       P('mp1', '마력 증폭', 2, '최대 마나 +8% / 단계', { mpPct: 0.08 }),
       P('mp2', '주문 숙련', 4, '공격력 +4% / 단계', { atkPct: 0.04 }),
       P('mp3', '명상', 8, '마나 회복 +15% / 단계', { mpRegenPct: 0.15 }),
       P('mp4', '비전 갑옷', 12, '최대 체력 +6% / 단계', { hpPct: 0.06 }),
+      P('mp5', '원소 조화', 24, '치명타 피해 +6% / 단계', { critDmg: 0.06 }),
+      P('mp6', '시간 왜곡', 28, '재사용 대기시간 -2% / 단계', { cdr: 0.02 }),
     ],
     desc: '공격 마법, 치유, 흑마법을 모두 다룬다. 몸은 약하지만 범위 화력이 가장 강하다.',
   },

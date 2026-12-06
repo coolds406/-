@@ -55,6 +55,15 @@ const SKILLS = {
   mep1: ['crystal-wand', '#ffb0ff', '#3a0c3a', 1], mep2: ['portal', '#8ad8ff', '#0c2a40', 1],
   mh1: ['sun-radiations', '#ffe890', '#4a3a0a'], mh2: ['angel-wings', '#fff0b0', '#3a3418'], mh3: ['holy-water', '#fff0a0', '#3a3410'], mh4: ['sunbeams', '#fff6c0', '#4a4418'],
   mhp1: ['heart-wings', '#ffe0a0', '#3a2a10', 1], mhp2: ['church', '#fff0c0', '#3a3418', 1],
+  // Lv.22~30 스킬
+  w8: ['earth-crack', '#ff9a50', '#5a2010'], w9: ['tomahawk', '#ffc080', '#4a2a10'], w10: ['thunder-struck', '#bad8ff', '#1a2a5a'],
+  wp5: ['regeneration', '#9ae08a', '#1a3a1a', 1], wp6: ['sands-of-time', '#e0c890', '#3a2a10', 1],
+  r8: ['poison-gas', '#8aff5a', '#0e3a10'], r9: ['shadow-follower', '#c080ff', '#2a0c4a'], r10: ['backstab', '#e060ff', '#3a0a3a'],
+  rp5: ['burning-dot', '#9aff6a', '#163a10', 1], rp6: ['cycle', '#b8a0ff', '#20143a', 1],
+  a8: ['wolf-trap', '#e0c890', '#3a2a10'], a9: ['focused-lightning', '#a8e8ff', '#0e2a4a'], a10: ['arrow-cluster', '#fff0a0', '#3a3010'],
+  ap5: ['dodging', '#c8f0a0', '#1e3a10', 1], ap6: ['spiral-arrow', '#e8f5c8', '#24341a', 1],
+  m8: ['fire-ring', '#ff7a2a', '#4a1006'], m9: ['snowflake-2', '#a8e8ff', '#0e2a4a'], m10: ['evil-moon', '#b060ff', '#200a40'],
+  mp5: ['crystal-ball', '#ffb0e0', '#3a1030', 1], mp6: ['hourglass', '#a8c8ff', '#141e3a', 1],
   mw1: ['bone-knife', '#e8e0d0', '#2a2428'], mw2: ['swamp', '#9a4aff', '#1e0c3a'], mw3: ['spectre', '#b06aff', '#2a0c4a'], mw4: ['death-zone', '#8a3aff', '#1a0840'],
   mwp1: ['sacrificial-dagger', '#c040ff', '#2a0c3a', 1], mwp2: ['cursed-star', '#9a5aff', '#1e0c3a', 1],
 };
